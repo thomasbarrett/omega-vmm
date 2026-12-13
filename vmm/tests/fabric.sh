@@ -45,7 +45,7 @@ step plug-sw1.1
 remote plug sw1.1 --vfio-user "socket=$run/hot2.sock"
 step unplug-rp1
 remote ports
-remote unplug rp1
+remote unplug --no-wait rp1    # the guest checks it, then powers off
 
 status=0
 wait $vm || status=$?

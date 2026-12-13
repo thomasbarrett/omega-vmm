@@ -10,11 +10,11 @@ expect() {
     echo "e2e: ok   $1 = $2"
 }
 
-# Sets dev to the chip's PCI function with vendor:device $1, and checks that
-# driver $2 bound to it. Subsystem vendor 0x1234 tells it from the VMM's own.
+# Sets dev to the PCI function with vendor:device $1, and checks that
+# driver $2 bound to it.
 pci_dev() {
     for dev in /sys/bus/pci/devices/*; do
-        [ "$(cat "$dev/vendor"):$(cat "$dev/device"):$(cat "$dev/subsystem_vendor")" = "$1:0x1234" ] && break
+        [ "$(cat "$dev/vendor"):$(cat "$dev/device")" = "$1" ] && break
         dev=
     done
     [ -n "$dev" ] || fail "no PCI device $1"

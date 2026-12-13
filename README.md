@@ -101,6 +101,20 @@ examples/boot.sh virtio_net0 --tap pcie-tap0    # in one terminal
 examples/boot.sh virtio_net0 --tap pcie-tap1    # in another
 ```
 
+## The VMM's own devices
+
+Beside the chips, `vmm` has its own virtio-net and virtio-blk, which run
+the chips' virtio tests too and are fast: a worker thread per queue,
+notified by KVM ioeventfds. `--net` is a tap with checksum and TSO
+offloads, mergeable receive buffers and, given a multi-queue tap such as
+`tools/tap-pair.sh`'s `pcie-mq0`, `queues=` queue pairs; `--disk` is a raw image read and written through
+io_uring.
+
+```sh
+vmm ... --root-port id=rp0 --root-port id=rp1 \
+    --net tap=pcie-tap0,bus=rp0 --disk path=disk.img,serial=0001,bus=rp1
+```
+
 ## PCI Express hierarchy
 
 `--root-port` and `--switch` build a tree, and `bus=` puts a switch or chip
@@ -142,7 +156,7 @@ RUST_LOG=debug examples/boot.sh accel0                  # every TLP, in build/ac
 ```sh
 make test                  # RTL and bridge tests, no VM
 make e2e CHIP=nvme0        # boot a guest and run the chip's tests/e2e.sh
-make vmm-e2e               # SR-IOV and hot-plug through switches
+make vmm-e2e               # SR-IOV and hot-plug through switches; the VMM's virtio
 make check CHIP=nvme0      # lint, generated files, synthesis, tests, e2e
 ```
 
@@ -169,10 +183,11 @@ checks that this repo's CI built it.
 ```
 chips/<chip>/   a design with its own PCI Device ID: RTL, <chip>.rdl, its
                 model and vfio-user server, tests/, kernel-modules
-ip/             RTL shared by chips: pcie_ep, virtio_pci, spram
+ip/             RTL shared by chips: pcie_ep, virtio_pci (with the virtio
+                tests the VMM's devices run too), spram
 drivers/        out-of-tree Linux kernel modules
 crates/         bridge (root complex, vfio-user server), spec (register
-                layouts), verilate (Verilated models as Rust types)
+                layouts), tap, verilate (Verilated models as Rust types)
 vmm/            the KVM VMM and vmm-remote
 guest/          the guest's init and e2e helpers
 examples/       scripts that boot a VM with chips
