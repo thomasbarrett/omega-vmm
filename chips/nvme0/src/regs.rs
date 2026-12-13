@@ -6,12 +6,12 @@ pub const IDENTITY: pcie_bridge::Identity = pcie_bridge::Identity {
     vendor_id: 0x1234,
     device_id: 0x0e01,
     revision: 0x01,
-    class_code: 0x010802,
+    class_code: 0x01_0802,
     subsys_vendor_id: 0x1234,
     subsys_id: 0x0e01,
-    bar0_size: 0x00004000,
+    bar0_size: 0x0000_4000,
     msix_vectors: 0x04,
-    msix_offset: 0x00002000,
+    msix_offset: 0x0000_2000,
     caps: &[],
 };
 
@@ -22,105 +22,105 @@ pub const DB_STRIDE: u64 = 0x8;
 
 /// Controller Capabilities, low
 pub const CAP_LO: u64 = 0x00;
-pub const CAP_LO_RESET: u32 = 0x140100ff;
+pub const CAP_LO_RESET: u32 = 0x1401_00ff;
 /// Maximum Queue Entries Supported, 0-based.
 pub const CAP_LO_MQES_SHIFT: u32 = 0;
-pub const CAP_LO_MQES_MASK: u32 = 0x0000ffff;
+pub const CAP_LO_MQES_MASK: u32 = 0x0000_ffff;
 pub const CAP_LO_CQR_SHIFT: u32 = 16;
-pub const CAP_LO_CQR_MASK: u32 = 0x00010000;
+pub const CAP_LO_CQR_MASK: u32 = 0x0001_0000;
 /// Timeout for CSTS.RDY, in 500 ms units.
 pub const CAP_LO_TO_SHIFT: u32 = 24;
-pub const CAP_LO_TO_MASK: u32 = 0xff000000;
+pub const CAP_LO_TO_MASK: u32 = 0xff00_0000;
 
 /// Controller Capabilities, high
 pub const CAP_HI: u64 = 0x04;
-pub const CAP_HI_RESET: u32 = 0x00000020;
+pub const CAP_HI_RESET: u32 = 0x0000_0020;
 /// Doorbell Stride: 4 bytes.
 pub const CAP_HI_DSTRD_SHIFT: u32 = 0;
-pub const CAP_HI_DSTRD_MASK: u32 = 0x0000000f;
+pub const CAP_HI_DSTRD_MASK: u32 = 0x0000_000f;
 /// Command Sets Supported: NVM.
 pub const CAP_HI_CSS_SHIFT: u32 = 5;
-pub const CAP_HI_CSS_MASK: u32 = 0x00001fe0;
+pub const CAP_HI_CSS_MASK: u32 = 0x0000_1fe0;
 /// Memory Page Size Minimum: 4 KiB.
 pub const CAP_HI_MPSMIN_SHIFT: u32 = 16;
-pub const CAP_HI_MPSMIN_MASK: u32 = 0x000f0000;
+pub const CAP_HI_MPSMIN_MASK: u32 = 0x000f_0000;
 /// Memory Page Size Maximum: 4 KiB.
 pub const CAP_HI_MPSMAX_SHIFT: u32 = 20;
-pub const CAP_HI_MPSMAX_MASK: u32 = 0x00f00000;
+pub const CAP_HI_MPSMAX_MASK: u32 = 0x00f0_0000;
 
 /// Version
 pub const VS: u64 = 0x08;
-pub const VS_RESET: u32 = 0x00010200;
+pub const VS_RESET: u32 = 0x0001_0200;
 pub const VS_MNR_SHIFT: u32 = 8;
-pub const VS_MNR_MASK: u32 = 0x0000ff00;
+pub const VS_MNR_MASK: u32 = 0x0000_ff00;
 pub const VS_MJR_SHIFT: u32 = 16;
-pub const VS_MJR_MASK: u32 = 0xffff0000;
+pub const VS_MJR_MASK: u32 = 0xffff_0000;
 
 /// Controller Configuration
 pub const CC: u64 = 0x14;
-pub const CC_RESET: u32 = 0x00000000;
+pub const CC_RESET: u32 = 0x0000_0000;
 pub const CC_EN_SHIFT: u32 = 0;
-pub const CC_EN_MASK: u32 = 0x00000001;
+pub const CC_EN_MASK: u32 = 0x0000_0001;
 pub const CC_CSS_SHIFT: u32 = 4;
-pub const CC_CSS_MASK: u32 = 0x00000070;
+pub const CC_CSS_MASK: u32 = 0x0000_0070;
 pub const CC_MPS_SHIFT: u32 = 7;
-pub const CC_MPS_MASK: u32 = 0x00000780;
+pub const CC_MPS_MASK: u32 = 0x0000_0780;
 pub const CC_AMS_SHIFT: u32 = 11;
-pub const CC_AMS_MASK: u32 = 0x00003800;
+pub const CC_AMS_MASK: u32 = 0x0000_3800;
 pub const CC_SHN_SHIFT: u32 = 14;
-pub const CC_SHN_MASK: u32 = 0x0000c000;
+pub const CC_SHN_MASK: u32 = 0x0000_c000;
 pub const CC_IOSQES_SHIFT: u32 = 16;
-pub const CC_IOSQES_MASK: u32 = 0x000f0000;
+pub const CC_IOSQES_MASK: u32 = 0x000f_0000;
 pub const CC_IOCQES_SHIFT: u32 = 20;
-pub const CC_IOCQES_MASK: u32 = 0x00f00000;
+pub const CC_IOCQES_MASK: u32 = 0x00f0_0000;
 
 /// Controller Status
 pub const CSTS: u64 = 0x1c;
 pub const CSTS_RDY_SHIFT: u32 = 0;
-pub const CSTS_RDY_MASK: u32 = 0x00000001;
+pub const CSTS_RDY_MASK: u32 = 0x0000_0001;
 pub const CSTS_CFS_SHIFT: u32 = 1;
-pub const CSTS_CFS_MASK: u32 = 0x00000002;
+pub const CSTS_CFS_MASK: u32 = 0x0000_0002;
 pub const CSTS_SHST_SHIFT: u32 = 2;
-pub const CSTS_SHST_MASK: u32 = 0x0000000c;
+pub const CSTS_SHST_MASK: u32 = 0x0000_000c;
 
 /// Admin Queue Attributes
 pub const AQA: u64 = 0x24;
-pub const AQA_RESET: u32 = 0x00000000;
+pub const AQA_RESET: u32 = 0x0000_0000;
 /// Admin Submission Queue Size, 0-based.
 pub const AQA_ASQS_SHIFT: u32 = 0;
-pub const AQA_ASQS_MASK: u32 = 0x00000fff;
+pub const AQA_ASQS_MASK: u32 = 0x0000_0fff;
 /// Admin Completion Queue Size, 0-based.
 pub const AQA_ACQS_SHIFT: u32 = 16;
-pub const AQA_ACQS_MASK: u32 = 0x0fff0000;
+pub const AQA_ACQS_MASK: u32 = 0x0fff_0000;
 
 /// Admin Submission Queue Base Address, low
 pub const ASQ_LO: u64 = 0x28;
-pub const ASQ_LO_RESET: u32 = 0x00000000;
+pub const ASQ_LO_RESET: u32 = 0x0000_0000;
 pub const ASQ_LO_ASQB_SHIFT: u32 = 12;
-pub const ASQ_LO_ASQB_MASK: u32 = 0xfffff000;
+pub const ASQ_LO_ASQB_MASK: u32 = 0xffff_f000;
 
 /// Admin Submission Queue Base Address, high
 pub const ASQ_HI: u64 = 0x2c;
-pub const ASQ_HI_RESET: u32 = 0x00000000;
+pub const ASQ_HI_RESET: u32 = 0x0000_0000;
 
 /// Admin Completion Queue Base Address, low
 pub const ACQ_LO: u64 = 0x30;
-pub const ACQ_LO_RESET: u32 = 0x00000000;
+pub const ACQ_LO_RESET: u32 = 0x0000_0000;
 pub const ACQ_LO_ACQB_SHIFT: u32 = 12;
-pub const ACQ_LO_ACQB_MASK: u32 = 0xfffff000;
+pub const ACQ_LO_ACQB_MASK: u32 = 0xffff_f000;
 
 /// Admin Completion Queue Base Address, high
 pub const ACQ_HI: u64 = 0x34;
-pub const ACQ_HI_RESET: u32 = 0x00000000;
+pub const ACQ_HI_RESET: u32 = 0x0000_0000;
 
 /// Submission Queue Tail Doorbell
 pub const DB_SQTDBL: u64 = 0x1000;
-pub const DB_SQTDBL_RESET: u32 = 0x00000000;
+pub const DB_SQTDBL_RESET: u32 = 0x0000_0000;
 pub const DB_SQTDBL_SQT_SHIFT: u32 = 0;
-pub const DB_SQTDBL_SQT_MASK: u32 = 0x0000ffff;
+pub const DB_SQTDBL_SQT_MASK: u32 = 0x0000_ffff;
 
 /// Completion Queue Head Doorbell
 pub const DB_CQHDBL: u64 = 0x1004;
-pub const DB_CQHDBL_RESET: u32 = 0x00000000;
+pub const DB_CQHDBL_RESET: u32 = 0x0000_0000;
 pub const DB_CQHDBL_CQH_SHIFT: u32 = 0;
-pub const DB_CQHDBL_CQH_MASK: u32 = 0x0000ffff;
+pub const DB_CQHDBL_CQH_MASK: u32 = 0x0000_ffff;

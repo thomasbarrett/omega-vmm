@@ -5,8 +5,15 @@ use crate::pci::config_space::{ConfigSpace, PciId, PortType};
 use crate::pci::msix::{Location, Msix};
 use crate::pci::{Access, Cfg, Device, Irq};
 use log::warn;
-use pcie_spec::virtio::{self, NO_VECTOR, common::*};
-use pcie_spec::{self as spec};
+use pcie_spec as spec;
+use pcie_spec::virtio::{
+    self, NO_VECTOR,
+    common::{
+        CONFIG_MSIX_VECTOR, DEVICE_FEATURE, DEVICE_FEATURE_SELECT, DEVICE_STATUS, DRIVER_FEATURE,
+        DRIVER_FEATURE_SELECT, LEN, NUM_QUEUES, QUEUE_DESC, QUEUE_DEVICE, QUEUE_DRIVER,
+        QUEUE_ENABLE, QUEUE_MSIX_VECTOR, QUEUE_NOTIFY_OFF, QUEUE_SELECT, QUEUE_SIZE,
+    },
+};
 use std::collections::VecDeque;
 use std::fmt;
 use std::io::{IsTerminal, Read, Write};
@@ -20,7 +27,7 @@ use vmm_sys_util::terminal::Terminal;
 const ID: PciId = PciId {
     vendor: 0x1af4,
     device: 0x1040 + VIRTIO_ID_CONSOLE as u16,
-    class: 0x078000,
+    class: 0x0007_8000,
     revision: 1,
 };
 const QUEUES: usize = 2;
@@ -41,16 +48,16 @@ const MSIX_PBA: Location = Location {
     offset: 0x5000,
 };
 
-pub struct Console(Arc<Mutex<Inner>>);
+pub(crate) struct Console(Arc<Mutex<Inner>>);
 
 impl fmt::Debug for Console {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Console")
     }
 }
 
 impl Console {
-    pub fn new(mem: GuestMemoryMmap, out: Box<dyn Write + Send>, irq: Irq) -> Self {
+    pub(crate) fn new(mem: GuestMemoryMmap, out: Box<dyn Write + Send>, irq: Irq) -> Self {
         let mut cfg = ConfigSpace::endpoint(ID, ID.vendor, 0x0003);
         cfg.pcie_cap(PortType::Integrated, 0, None);
         cfg.bar(spec::BAR0, BAR_SIZE, 0);
@@ -97,26 +104,26 @@ impl Console {
             queues: std::array::from_fn(|_| Queue::new(QUEUE_MAX).unwrap()),
         };
         inner.reset();
-        Console(Arc::new(Mutex::new(inner)))
+        Self(Arc::new(Mutex::new(inner)))
     }
 
     /// A handle that feeds the receive queue.
-    pub fn input(&self) -> Input {
-        Input(self.0.clone())
+    pub(crate) fn input(&self) -> Input {
+        Input(Arc::clone(&self.0))
     }
 }
 
 #[derive(Clone)]
-pub struct Input(Arc<Mutex<Inner>>);
+pub(crate) struct Input(Arc<Mutex<Inner>>);
 
 impl fmt::Debug for Input {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Input")
     }
 }
 
 impl Input {
-    pub fn push(&self, data: &[u8]) {
+    pub(crate) fn push(&self, data: &[u8]) {
         let mut c = self.0.lock().unwrap();
         c.input.extend(data);
         c.receive();
@@ -126,29 +133,30 @@ impl Input {
 /// Feeds stdin to the console until it closes. A terminal is raw while
 /// this lives: Ctrl-A x quits, and Ctrl-A Ctrl-A sends Ctrl-A.
 #[derive(Debug)]
-pub struct Stdin {
+pub(crate) struct Stdin {
     tty: bool,
 }
 
 impl Stdin {
-    pub fn start(input: Input) -> std::io::Result<Self> {
+    pub(crate) fn start(input: Input) -> std::io::Result<Self> {
         let tty = std::io::stdin().is_terminal();
         if tty {
             std::io::stdin().lock().set_raw_mode()?;
         }
         std::thread::spawn(move || read_stdin(&input, tty));
-        Ok(Stdin { tty })
+        Ok(Self { tty })
     }
 }
 
 impl Drop for Stdin {
     fn drop(&mut self) {
         if self.tty {
-            let _ = std::io::stdin().lock().set_canon_mode();
+            _ = std::io::stdin().lock().set_canon_mode();
         }
     }
 }
 
+#[expect(clippy::exit, reason = "Ctrl-A x quits the VMM")]
 fn read_stdin(input: &Input, tty: bool) {
     const CTRL_A: u8 = 1;
     let mut buf = [0; 256];
@@ -161,7 +169,7 @@ fn read_stdin(input: &Input, tty: bool) {
         let mut data = &buf[..n];
         if tty {
             if escape && data[0] == b'x' {
-                let _ = std::io::stdin().lock().set_canon_mode();
+                _ = std::io::stdin().lock().set_canon_mode();
                 std::process::exit(0);
             }
             if escape {
@@ -212,7 +220,7 @@ impl Inner {
         self.queues.get_mut(usize::from(self.regs.queue_select))
     }
 
-    fn common_read(&mut self, off: u64, data: &mut [u8]) {
+    fn common_read(&self, off: u64, data: &mut [u8]) {
         let r = &self.regs;
         let features: u32 = if r.device_feature_select == 1 {
             1 << (VIRTIO_F_VERSION_1 - 32)
@@ -221,7 +229,7 @@ impl Inner {
         };
         let q = self.queues.get(usize::from(r.queue_select));
         let qv = r.queue_vectors.get(usize::from(r.queue_select));
-        let mut b = [0u8; LEN as usize];
+        let mut b = [0_u8; LEN as usize];
         let mut put = |field: u64, v: &[u8]| {
             let at = field as usize;
             b[at..at + v.len()].copy_from_slice(v);
@@ -304,7 +312,7 @@ impl Inner {
     }
 
     fn receive(&mut self) {
-        let Inner {
+        let Self {
             queues, mem, input, ..
         } = self;
         let q = &mut queues[0];
@@ -315,7 +323,7 @@ impl Inner {
             };
             let head = chain.head_index();
             let mut n = 0;
-            for d in chain.filter(|d| d.is_write_only()) {
+            for d in chain.filter(virtio_queue::desc::split::Descriptor::is_write_only) {
                 let take = (d.len() as usize).min(input.len());
                 let bytes: Vec<u8> = input.drain(..take).collect();
                 if let Err(e) = mem.write_slice(&bytes, d.addr()) {
@@ -334,7 +342,7 @@ impl Inner {
     }
 
     fn transmit(&mut self) {
-        let Inner {
+        let Self {
             queues, mem, out, ..
         } = self;
         let q = &mut queues[1];
@@ -345,12 +353,12 @@ impl Inner {
                 let mut buf = vec![0; d.len() as usize];
                 match mem.read_slice(&mut buf, d.addr()) {
                     Ok(()) => {
-                        let _ = out.write_all(&buf);
+                        drop(out.write_all(&buf));
                     }
                     Err(e) => warn!("console transmit: {e}"),
                 }
             }
-            let _ = out.flush();
+            drop(out.flush());
             if let Err(e) = q.add_used(&*mem, head, 0) {
                 warn!("console transmit: {e}");
             }
@@ -363,7 +371,7 @@ impl Inner {
 }
 
 impl Device for Console {
-    fn cfg(&mut self, to: Cfg, off: u16, access: Access) -> bool {
+    fn cfg(&mut self, to: Cfg, off: u16, access: Access<'_>) -> bool {
         if to != (Cfg::Type0 { function: 0 }) {
             return false;
         }
@@ -377,7 +385,7 @@ impl Device for Console {
         true
     }
 
-    fn mem(&mut self, addr: u64, mut access: Access) -> bool {
+    fn mem(&mut self, addr: u64, mut access: Access<'_>) -> bool {
         let mut c = self.0.lock().unwrap();
         let Some(off) = c.cfg.decode(spec::BAR0, BAR_SIZE, addr, access.size()) else {
             return false;

@@ -18,7 +18,7 @@ pub const HOST_SIZE: u64 = 4 << 20;
 pub const NOWHERE: u64 = HOST + HOST_SIZE;
 pub const PAGE: u64 = 4096;
 
-pub fn enable_bar0(rc: &mut RootComplex<impl Chip>) {
+pub fn enable_bar0<C: Chip>(rc: &mut RootComplex<C>) {
     rc.cfg_write(pcie_spec::BAR0, 0xf, BAR0 as u32);
     rc.cfg_write(COMMAND, 0x3, CMD_MEM);
 }
@@ -36,16 +36,16 @@ pub fn master<C: Chip>() -> RootComplex<C> {
     rc
 }
 
-pub fn msix_cap(rc: &mut RootComplex<impl Chip>) -> u16 {
+pub fn msix_cap<C: Chip>(rc: &mut RootComplex<C>) -> u16 {
     find_cap(|reg| rc.cfg_read(reg), CAP_MSIX).expect("an MSI-X capability")
 }
 
-pub fn msix_vectors(rc: &mut RootComplex<impl Chip>) -> u32 {
+pub fn msix_vectors<C: Chip>(rc: &mut RootComplex<C>) -> u32 {
     let cap = msix_cap(rc);
     (rc.cfg_read(cap) >> 16 & 0x7ff) + 1
 }
 
-pub fn enable_msix(rc: &mut RootComplex<impl Chip>) {
+pub fn enable_msix<C: Chip>(rc: &mut RootComplex<C>) {
     let cap = msix_cap(rc);
     let table = BAR0 + u64::from(rc.cfg_read(cap + msix::TABLE) & !7);
     for v in 0..msix_vectors(rc) {
@@ -78,7 +78,7 @@ impl std::fmt::Debug for TestServer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TestServer")
             .field("sock", &self.sock)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -90,14 +90,14 @@ impl TestServer {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let _ = std::fs::remove_file(&sock);
+        drop(std::fs::remove_file(&sock));
         let server = backend::listen(&sock, &C::IDENTITY).unwrap();
         let thread = std::thread::spawn(move || {
             let mut backend = Backend::new(C::new(None));
             server.run(&mut backend).unwrap();
         });
         let client = Client::new(&sock).unwrap();
-        TestServer {
+        Self {
             client,
             sock,
             thread: Some(thread),
@@ -107,7 +107,7 @@ impl TestServer {
     }
 
     pub fn read32(&mut self, region: u32, offset: u64) -> u32 {
-        let mut b = [0u8; 4];
+        let mut b = [0_u8; 4];
         self.client.region_read(region, offset, &mut b).unwrap();
         u32::from_le_bytes(b)
     }
@@ -178,7 +178,7 @@ impl Drop for TestServer {
     fn drop(&mut self) {
         let shutdown = self.client.shutdown();
         let joined = self.thread.take().map(JoinHandle::join);
-        let _ = std::fs::remove_file(&self.sock);
+        drop(std::fs::remove_file(&self.sock));
         if !std::thread::panicking() {
             shutdown.unwrap();
             assert!(joined.unwrap().is_ok(), "server thread panicked");

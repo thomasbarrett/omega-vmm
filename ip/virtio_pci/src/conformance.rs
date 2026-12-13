@@ -1,10 +1,19 @@
-use crate::*;
+use crate::{Buf, Driver};
 use pcie_bridge::chip::Chip;
 use pcie_bridge::testing::{NOWHERE, msix_vectors};
-use pcie_spec::virtio::common::*;
+use pcie_spec::virtio::common::{
+    CONFIG_GENERATION, CONFIG_MSIX_VECTOR, DEVICE_FEATURE, DEVICE_FEATURE_SELECT, DRIVER_FEATURE,
+    DRIVER_FEATURE_SELECT, NUM_QUEUES, QUEUE_DESC, QUEUE_DEVICE, QUEUE_DRIVER, QUEUE_ENABLE,
+    QUEUE_MSIX_VECTOR, QUEUE_NOTIFY_OFF, QUEUE_SELECT, QUEUE_SIZE,
+};
 use pcie_spec::virtio::{ISR_CONFIG, ISR_QUEUE, NO_VECTOR};
-use virtio_bindings::virtio_config::*;
-use virtio_bindings::virtio_ring::*;
+use virtio_bindings::virtio_config::{
+    VIRTIO_CONFIG_S_ACKNOWLEDGE, VIRTIO_CONFIG_S_DRIVER, VIRTIO_CONFIG_S_DRIVER_OK,
+    VIRTIO_CONFIG_S_NEEDS_RESET, VIRTIO_F_VERSION_1,
+};
+use virtio_bindings::virtio_ring::{
+    VRING_AVAIL_F_NO_INTERRUPT, VRING_DESC_F_INDIRECT, VRING_DESC_F_NEXT,
+};
 
 #[derive(Debug)]
 pub struct Virtio<C: Chip> {
@@ -218,14 +227,14 @@ pub fn completions_raise_the_queue_vector_unless_suppressed<C: Chip>(chip: &Virt
 
     d.set_avail_flags(q, VRING_AVAIL_F_NO_INTERRUPT);
     chip.assert_nop(&mut d);
-    assert_eq!(d.rc.take_msis(), [0u32; 0], "no interrupt asked for");
+    assert_eq!(d.rc.take_msis(), [0_u32; 0], "no interrupt asked for");
     assert_eq!(d.isr(), 0);
 
     d.set_avail_flags(q, 0);
     d.set_common(QUEUE_SELECT, u64::from(q));
     d.set_common(QUEUE_MSIX_VECTOR, u64::from(NO_VECTOR));
     chip.assert_nop(&mut d);
-    assert_eq!(d.rc.take_msis(), [0u32; 0], "no vector");
+    assert_eq!(d.rc.take_msis(), [0_u32; 0], "no vector");
 }
 
 pub fn a_head_past_the_queue_needs_reset<C: Chip>(chip: &Virtio<C>) {

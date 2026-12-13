@@ -7,7 +7,7 @@ use std::path::Path;
 
 pcie_verilate::include_model!(pcie_ep_tb);
 
-/// Where pcie_ep puts its capabilities: PCI Express, MSI-X, then the
+/// Where `pcie_ep` puts its capabilities: PCI Express, MSI-X, then the
 /// chip's own from `Identity::caps`.
 pub const PCIE_CAP: u16 = 0x40;
 pub const MSIX_CAP: u16 = 0x80;
@@ -19,7 +19,7 @@ pub const IDENTITY: Identity = Identity {
     vendor_id: 0x1234,
     device_id: 0x0e90,
     revision: 0x02,
-    class_code: 0xff0000,
+    class_code: 0x00ff_0000,
     subsys_vendor_id: 0x1234,
     subsys_id: 0x0001,
     bar0_size: 1 << 16,
@@ -38,9 +38,9 @@ pub struct AppReq {
 }
 
 impl AppReq {
-    fn sample(m: &PcieEpTb) -> AppReq {
+    const fn sample(m: &PcieEpTb) -> Self {
         let write = m.app_req_is_wr;
-        AppReq {
+        Self {
             write,
             addr: m.app_addr,
             data: if write { m.app_wr_data } else { 0 },
@@ -81,7 +81,7 @@ pub struct App {
 
 impl Default for App {
     fn default() -> Self {
-        App {
+        Self {
             mem: vec![0; IDENTITY.bar0_size as usize / 4],
             latency: 0,
             err: false,
@@ -105,8 +105,8 @@ pub struct Ep {
 impl Chip for Ep {
     const IDENTITY: Identity = IDENTITY;
 
-    fn new(trace: Option<&Path>) -> Ep {
-        Ep {
+    fn new(trace: Option<&Path>) -> Self {
+        Self {
             model: PcieEpTb::new(trace),
             app: App::default(),
         }

@@ -11,13 +11,13 @@ use vmm_sys_util::eventfd::{EFD_NONBLOCK, EventFd};
 /// The eventfds a device signals MSI-X on, and the thread that turns them
 /// into messages.
 #[derive(Debug)]
-pub struct Irqs {
+pub(super) struct Irqs {
     stop: EventFd,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Irqs {
-    pub fn start(dev: &mut dyn Vfio, msix: Arc<Mutex<Msix>>) -> io::Result<Self> {
+    pub(super) fn start(dev: &mut dyn Vfio, msix: Arc<Mutex<Msix>>) -> io::Result<Self> {
         let vectors = msix.lock().unwrap().vectors();
         let fds = (0..vectors)
             .map(|_| EventFd::new(EFD_NONBLOCK))
@@ -46,12 +46,12 @@ impl Irqs {
                     let Some(fd) = fds.get(vector) else {
                         return;
                     };
-                    let _ = fd.read();
+                    drop(fd.read());
                     msix.lock().unwrap().trigger(vector);
                 }
             }
         });
-        Ok(Irqs {
+        Ok(Self {
             stop,
             thread: Some(thread),
         })
@@ -60,9 +60,9 @@ impl Irqs {
 
 impl Drop for Irqs {
     fn drop(&mut self) {
-        let _ = self.stop.write(1);
+        drop(self.stop.write(1));
         if let Some(t) = self.thread.take() {
-            let _ = t.join();
+            drop(t.join());
         }
     }
 }

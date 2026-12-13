@@ -30,6 +30,11 @@ def hex_value(value: int, bits: int) -> str:
     return f"{value:#0{2 + (bits + 3) // 4}x}"
 
 
+def rust_hex(value: int, bits: int = 32) -> str:
+    digits = (bits + 3) // 4
+    return f"{value:#0{2 + digits + (digits - 1) // 4}_x}"
+
+
 def identity(top: AddrmapNode) -> dict[str, int]:
     ident = {}
     for name, width in IDENTITY.items():
@@ -122,7 +127,7 @@ def field_consts(name: str, field: FieldNode) -> str:
     return (
         doc(field)
         + f"pub const {name}_SHIFT: u32 = {field.low};\n"
-        + f"pub const {name}_MASK: u32 = {mask:#010x};\n"
+        + f"pub const {name}_MASK: u32 = {rust_hex(mask)};\n"
     )
 
 
@@ -133,9 +138,9 @@ def rust(top: AddrmapNode, ident: dict[str, int], dws: list[int], header: str) -
         f"pub const SIZE: u64 = {top.size:#x};\n",
         "\n",
         "pub const IDENTITY: pcie_bridge::Identity = pcie_bridge::Identity {\n",
-        *(f"    {name}: {hex_value(ident[name], bits)},\n" for name, bits in IDENTITY.items()),
+        *(f"    {name}: {rust_hex(ident[name], bits)},\n" for name, bits in IDENTITY.items()),
         "    caps: &[",
-        *(f"\n        {dw:#010x}," for dw in dws),
+        *(f"\n        {rust_hex(dw)}," for dw in dws),
         "\n    ],\n" if dws else "],\n",
         "};\n",
     ]
@@ -152,7 +157,7 @@ def rust(top: AddrmapNode, ident: dict[str, int], dws: list[int], header: str) -
         out.append(f"pub const {name}: u64 = {reg.raw_absolute_address:#04x};\n")
         reset = reset_value(reg)
         if reset is not None:
-            out.append(f"pub const {name}_RESET: u32 = {reset:#010x};\n")
+            out.append(f"pub const {name}_RESET: u32 = {rust_hex(reset)};\n")
         for field in reg.fields():
             if field.width < reg.get_property("regwidth"):
                 out.append(field_consts(name, field))
