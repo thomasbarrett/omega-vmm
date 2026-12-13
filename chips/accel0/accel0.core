@@ -1,0 +1,32 @@
+CAPI=2:
+name: pcie:chip:accel0
+
+filesets:
+  rtl:
+    depend:
+      - pcie:ip:pcie_ep
+    files:
+      - rtl/gen/accel0_id_pkg.sv
+      - rtl/gen/accel0_regs_pkg.sv
+      - rtl/gen/accel0_regs.sv
+      - rtl/accel0_top.sv
+    file_type: systemVerilogSource
+
+targets:
+  default: &default
+    filesets: [rtl]
+    toplevel: accel0_top
+
+  lint:
+    <<: *default
+    flow: lint
+    flow_options:
+      tool: verilator
+      verilator_options: [-Wall]
+
+  sim:
+    <<: *default
+    flow: sim
+    flow_options:
+      tool: verilator
+      mode: cc

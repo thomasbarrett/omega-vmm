@@ -1,0 +1,35 @@
+CAPI=2:
+name: pcie:chip:virtio_blk0
+
+filesets:
+  rtl:
+    depend:
+      - pcie:ip:spram
+      - pcie:ip:virtio_pci
+    files:
+      - rtl/gen/virtio_blk0_id_pkg.sv
+      - rtl/gen/virtio_blk0_regs_pkg.sv
+      - rtl/gen/virtio_blk0_regs.sv
+      - rtl/virtio_blk0_pkg.sv
+      - rtl/virtio_blk0_req.sv
+      - rtl/virtio_blk0_top.sv
+    file_type: systemVerilogSource
+
+targets:
+  default: &default
+    filesets: [rtl]
+    toplevel: virtio_blk0_top
+
+  lint:
+    <<: *default
+    flow: lint
+    flow_options:
+      tool: verilator
+      verilator_options: [-Wall]
+
+  sim:
+    <<: *default
+    flow: sim
+    flow_options:
+      tool: verilator
+      mode: cc

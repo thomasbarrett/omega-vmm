@@ -1,0 +1,36 @@
+CAPI=2:
+name: pcie:chip:nvme0
+
+filesets:
+  rtl:
+    depend:
+      - pcie:ip:pcie_ep
+      - pcie:ip:spram
+    files:
+      - rtl/gen/nvme0_id_pkg.sv
+      - rtl/gen/nvme0_regs_pkg.sv
+      - rtl/gen/nvme0_regs.sv
+      - rtl/nvme0_pkg.sv
+      - rtl/nvme0_identify.sv
+      - rtl/nvme0_ctrl.sv
+      - rtl/nvme0_top.sv
+    file_type: systemVerilogSource
+
+targets:
+  default: &default
+    filesets: [rtl]
+    toplevel: nvme0_top
+
+  lint:
+    <<: *default
+    flow: lint
+    flow_options:
+      tool: verilator
+      verilator_options: [-Wall]
+
+  sim:
+    <<: *default
+    flow: sim
+    flow_options:
+      tool: verilator
+      mode: cc

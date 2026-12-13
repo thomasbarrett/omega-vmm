@@ -1,0 +1,369 @@
+// PCIe transaction layer for 1-DW CfgRd0/CfgWr0 and MRd/MWr to BAR0, one TLP
+// at a time. Other non-posted requests get UR; other posted TLPs, and any
+// with a prefix, are dropped.
+//
+// BAR0 accesses below 2**APP_W, outside the MSI-X page, go to the app on
+// app_*, a PeakRDL regblock passthrough interface: app_req pulses once and the
+// request holds until app_rd_ack or app_wr_ack, in that cycle or later; no
+// timeout. The rest of BAR0 reads zero and drops writes.
+//
+// The app's own memory requests go on rq_* and wd_* (see pcie_rq). Read data
+// returns on rd_*, byte-swapped like app_wr_data, rd_last on the final DW;
+// rd_err ends a failed read, with rd_last and no data.
+//
+// clkreq holds while app_clkreq is set, the app makes a request, or a TLP,
+// read or message is in progress.
+module pcie_ep
+  import pcie_ep_pkg::*;
+#(
+    parameter ep_cfg_t CFG,
+    parameter int      APP_W = int'(CFG.bar0_size_log2)
+) (
+    input  logic        clk,
+    input  logic        rst_n,
+
+    input  logic        rx_valid,
+    input  logic        rx_sop,
+    input  logic        rx_eop,
+    input  logic [31:0] rx_data,
+    output logic        rx_ready,
+
+    output logic        tx_valid,
+    output logic        tx_sop,
+    output logic        tx_eop,
+    output logic [31:0] tx_data,
+    input  logic        tx_ready,
+
+    output logic             app_req,
+    output logic             app_req_is_wr,
+    output logic [APP_W-1:0] app_addr,
+    output logic [31:0]      app_wr_data,
+    output logic [31:0]      app_wr_biten,
+    input  logic             app_rd_ack,
+    input  logic             app_rd_err,
+    input  logic [31:0]      app_rd_data,
+    input  logic             app_wr_ack,
+    input  logic             app_wr_err,
+
+    input  logic        rq_valid,
+    output logic        rq_ready,
+    input  logic        rq_we,
+    input  logic [63:2] rq_addr,
+    input  logic [5:0]  rq_len,
+    input  logic [3:0]  rq_first_be,
+    input  logic [3:0]  rq_last_be,
+    input  logic        wd_valid,
+    output logic        wd_ready,
+    input  logic [31:0] wd_data,
+    output logic        rd_valid,
+    output logic        rd_last,
+    output logic        rd_err,
+    output logic [31:0] rd_data,
+
+    input  logic        msix_req,
+    input  logic [4:0]  msix_vector,
+
+    input  logic        app_clkreq,
+    output logic        clkreq
+);
+
+  localparam int BAR0_W = int'(CFG.bar0_size_log2);
+  localparam logic [31:0] MSIX_PAGE = ((32'd1 << BAR0_W) - 32'd1) & ~32'hfff;
+
+  typedef enum logic [1:0] {S_RX, S_EXEC, S_APP, S_TX} state_t;
+  state_t state_q;
+
+  logic [31:0] rx_buf_q[5];
+  logic [2:0]  rx_beats_q;
+  logic        rx_overflow_q;
+  logic [2:0]  rx_idx;
+
+  assign rx_ready = (state_q == S_RX);
+  assign rx_idx   = rx_sop ? 3'd0 : rx_beats_q;
+
+  logic [2:0]  fmt;
+  logic [4:0]  tlp_type;
+  logic [9:0]  length;
+  logic        has_prefix, hdr_4dw, has_data;
+  logic [15:0] requester_id;
+  logic [7:0]  tag;
+  logic [3:0]  first_be, last_be;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [31:0] addr_lo, addr_hi, payload;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [7:0]  cfg_bus;
+  logic [4:0]  cfg_dev;
+  logic [2:0]  cfg_fn;
+  logic [9:0]  cfg_dw;
+
+  assign fmt          = rx_buf_q[0][31:29];
+  assign tlp_type     = rx_buf_q[0][28:24];
+  assign length       = rx_buf_q[0][9:0];
+  assign has_prefix   = fmt[2];
+  assign hdr_4dw      = fmt[0];
+  assign has_data     = fmt[1];
+  assign requester_id = rx_buf_q[1][31:16];
+  assign tag          = rx_buf_q[1][15:8];
+  assign first_be     = rx_buf_q[1][3:0];
+  assign last_be      = rx_buf_q[1][7:4];
+  assign addr_hi      = hdr_4dw ? rx_buf_q[2] : 32'h0;
+  assign addr_lo      = hdr_4dw ? rx_buf_q[3] : rx_buf_q[2];
+  assign payload      = bswap32(hdr_4dw ? rx_buf_q[4] : rx_buf_q[3]);
+  assign cfg_bus      = rx_buf_q[2][31:24];
+  assign cfg_dev      = rx_buf_q[2][23:19];
+  assign cfg_fn       = rx_buf_q[2][18:16];
+  assign cfg_dw       = rx_buf_q[2][11:2];
+
+  logic        mem_en, bus_master, msix_en, msix_mask;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [31:0] bar0;
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic        is_mem, is_cfg0, is_msg, is_cpl, posted, well_formed, bar0_hit, do_cfg, do_mem;
+  logic        msix_hit, app_hit, do_app;
+
+  assign is_mem      = (tlp_type == TYPE_MEM);
+  assign is_cfg0     = (tlp_type == TYPE_CFG0) && !hdr_4dw;
+  assign is_msg      = (tlp_type[4:3] == 2'b10);
+  assign is_cpl      = (tlp_type == TYPE_CPL);
+  assign posted      = has_prefix || is_msg || is_cpl || (is_mem && has_data);
+  assign well_formed = !has_prefix && !rx_overflow_q && length == 10'd1 &&
+                       last_be == 4'b0 &&
+                       rx_beats_q == (hdr_4dw ? 3'd4 : 3'd3) + {2'b0, has_data};
+  assign bar0_hit    = mem_en && addr_hi == 32'h0 &&
+                       addr_lo[31:BAR0_W] == bar0[31:BAR0_W];
+  assign do_cfg      = well_formed && is_cfg0 && cfg_fn == 3'd0;
+  assign do_mem      = well_formed && is_mem && bar0_hit;
+  assign msix_hit    = CFG.msix_vectors != 6'd0 &&
+                       ((addr_lo ^ CFG.msix_offset) & MSIX_PAGE) == '0;
+  assign do_app      = do_mem && !msix_hit && app_hit;
+
+  if (APP_W < BAR0_W) begin : g_app_decode
+    assign app_hit = addr_lo[BAR0_W-1:APP_W] == '0;
+  end else begin : g_app_all
+    assign app_hit = 1'b1;
+  end
+
+  logic        exec;
+  logic [31:0] cfg_rdata;
+
+  assign exec = (state_q == S_EXEC);
+
+  pcie_cfg_space #(
+      .CFG(CFG)
+  ) u_cfg (
+      .clk       (clk),
+      .rst_n     (rst_n),
+      .addr      (cfg_dw),
+      .we        (exec && do_cfg && has_data),
+      .be        (first_be),
+      .wdata     (payload),
+      .rdata     (cfg_rdata),
+      .mem_en    (mem_en),
+      .bus_master(bus_master),
+      .bar0      (bar0),
+      .msix_en   (msix_en),
+      .msix_mask (msix_mask)
+  );
+
+  logic [31:0] msix_rdata;
+  logic        msg_valid, msg_ready;
+  logic [63:2] msg_addr;
+  logic [31:0] msg_data;
+
+  pcie_msix #(
+      .CFG(CFG)
+  ) u_msix (
+      .clk      (clk),
+      .rst_n    (rst_n),
+      .en       (msix_en),
+      .fn_mask  (msix_mask),
+      .acc_we   (exec && do_mem && msix_hit && has_data),
+      .acc_dw   (addr_lo[11:2]),
+      .acc_be   (first_be),
+      .acc_wdata(payload),
+      .acc_rdata(msix_rdata),
+      .req      (msix_req),
+      .vector   (msix_vector),
+      .msg_valid(msg_valid),
+      .msg_ready(msg_ready),
+      .msg_addr (msg_addr),
+      .msg_data (msg_data)
+  );
+
+  logic app_ack, app_err;
+
+  assign app_req       = exec && do_app;
+  assign app_req_is_wr = has_data;
+  assign app_addr      = {addr_lo[APP_W-1:2], 2'b00};
+  assign app_wr_data   = payload;
+  assign app_wr_biten  = be_to_mask(first_be);
+  assign app_ack       = app_rd_ack || app_wr_ack;
+  assign app_err       = app_rd_err || app_wr_err;
+
+  logic done;
+  assign done = (exec && !do_app) || ((exec || state_q == S_APP) && do_app && app_ack);
+
+  logic [7:0]  my_bus_q;
+  logic [4:0]  my_dev_q;
+  logic [2:0]  cpl_status;
+  logic        cpl_with_data;
+  logic [11:0] cpl_byte_count;
+  logic [6:0]  cpl_lower_addr;
+  logic [31:0] cpl_data;
+
+  assign cpl_status     = !(do_cfg || do_mem) ? CPL_UR :
+                          (do_app && app_err) ? CPL_CA : CPL_SC;
+  assign cpl_with_data  = cpl_status == CPL_SC && !has_data;
+  assign cpl_byte_count = is_mem ? be_byte_count(first_be) : 12'd4;
+  assign cpl_lower_addr = is_mem ? {addr_lo[6:2], be_first_byte(first_be)} : 7'd0;
+  assign cpl_data       = do_cfg ? cfg_rdata : do_app ? app_rd_data : msix_hit ? msix_rdata : '0;
+
+  // App read completions: tag 0, to my_id. The last one's Byte Count equals
+  // its length.
+  logic        rd_pending, rd_abort, rd_done;
+  logic        cpl_for_us, cpl_ok;
+  logic [15:0] my_id;
+  logic [11:0] cpl_bytes;
+
+  assign my_id      = {my_bus_q, my_dev_q, 3'd0};
+  assign cpl_bytes  = rx_buf_q[1][11:0];
+  assign cpl_for_us = is_cpl && !has_prefix && !hdr_4dw && rd_pending &&
+                      rx_buf_q[2][31:16] == my_id && rx_buf_q[2][15:8] == 8'h00;
+  assign cpl_ok     = rx_buf_q[1][15:13] == CPL_SC;
+
+  always_comb begin
+    rd_valid = 1'b0;
+    rd_last  = 1'b0;
+    rd_err   = 1'b0;
+    rd_data  = bswap32(rx_data);
+    if (state_q == S_RX && rx_valid && !rx_sop && rx_beats_q >= 3'd3 && cpl_for_us &&
+        has_data && cpl_ok) begin
+      rd_valid = 1'b1;
+      rd_last  = rx_eop && cpl_bytes == {length, 2'b00};
+    end else if (rd_abort || (exec && cpl_for_us && !(has_data && cpl_ok))) begin
+      rd_valid = 1'b1;
+      rd_last  = 1'b1;
+      rd_err   = 1'b1;
+    end
+  end
+
+  assign rd_done = rd_valid && rd_last;
+
+  // Requests take tx between completions; a started TLP keeps tx until its
+  // last DW.
+  logic        rq_tx_valid, rq_tx_sop, rq_tx_eop, rq_tx_ready, rq_busy;
+  logic [31:0] rq_tx_data;
+  logic        tx_held_q, tx_rq_q, tx_rq;
+
+  pcie_rq u_rq (
+      .clk         (clk),
+      .rst_n       (rst_n),
+      .requester_id(my_id),
+      .bus_master  (bus_master),
+      .rq_valid    (rq_valid),
+      .rq_ready    (rq_ready),
+      .rq_we       (rq_we),
+      .rq_addr     (rq_addr),
+      .rq_len      (rq_len),
+      .rq_first_be (rq_first_be),
+      .rq_last_be  (rq_last_be),
+      .wd_valid    (wd_valid),
+      .wd_ready    (wd_ready),
+      .wd_data     (wd_data),
+      .msg_valid   (msg_valid),
+      .msg_ready   (msg_ready),
+      .msg_addr    (msg_addr),
+      .msg_data    (msg_data),
+      .rd_pending  (rd_pending),
+      .rd_done     (rd_done),
+      .rd_abort    (rd_abort),
+      .tx_valid    (rq_tx_valid),
+      .tx_sop      (rq_tx_sop),
+      .tx_eop      (rq_tx_eop),
+      .tx_data     (rq_tx_data),
+      .tx_ready    (rq_tx_ready),
+      .busy        (rq_busy)
+  );
+
+  logic [31:0] tx_buf_q[4];
+  logic [1:0]  tx_idx_q, tx_last_q;
+  logic        cpl_tx;
+
+  assign cpl_tx      = (state_q == S_TX);
+  assign tx_rq       = tx_held_q ? tx_rq_q : !cpl_tx;
+  assign tx_valid    = tx_rq ? rq_tx_valid : cpl_tx;
+  assign tx_data     = tx_rq ? rq_tx_data : tx_buf_q[tx_idx_q];
+  assign tx_sop      = tx_rq ? rq_tx_sop : (tx_idx_q == 2'd0);
+  assign tx_eop      = tx_rq ? rq_tx_eop : (tx_idx_q == tx_last_q);
+  assign rq_tx_ready = tx_rq && tx_ready;
+
+  assign clkreq = app_clkreq || rx_valid || rq_valid || msix_req ||
+                  state_q != S_RX || rq_busy || msg_valid || tx_held_q;
+
+  always_ff @(posedge clk) begin
+    if (!rst_n) begin
+      state_q       <= S_RX;
+      rx_beats_q    <= '0;
+      rx_overflow_q <= 1'b0;
+      tx_idx_q      <= '0;
+      tx_last_q     <= '0;
+      tx_held_q     <= 1'b0;
+      tx_rq_q       <= 1'b0;
+      my_bus_q      <= '0;
+      my_dev_q      <= '0;
+    end else begin
+      if (tx_valid && tx_ready && tx_eop) begin
+        tx_held_q <= 1'b0;
+      end else if (tx_valid) begin
+        tx_held_q <= 1'b1;
+        tx_rq_q   <= tx_rq;
+      end
+
+      case (state_q)
+        S_RX: begin
+          if (rx_valid) begin
+            if (rx_idx < 3'd5) rx_buf_q[rx_idx] <= rx_data;
+            rx_overflow_q <= (rx_sop ? 1'b0 : rx_overflow_q) || rx_idx == 3'd5;
+            rx_beats_q    <= (rx_idx == 3'd5) ? 3'd5 : rx_idx + 3'd1;
+            if (rx_eop) state_q <= S_EXEC;
+          end
+        end
+
+        S_EXEC, S_APP: begin
+          if (exec && do_cfg && has_data) begin
+            my_bus_q <= cfg_bus;
+            my_dev_q <= cfg_dev;
+          end
+          if (!done) begin
+            state_q <= S_APP;
+          end else if (posted) begin
+            state_q <= S_RX;
+          end else begin
+            tx_buf_q[0] <= {cpl_with_data ? FMT_3DW_DATA : FMT_3DW_NODATA, TYPE_CPL,
+                            1'b0, rx_buf_q[0][22:20],  // TC
+                            2'b0, 4'b0,
+                            rx_buf_q[0][13:12],        // Attr
+                            2'b0, cpl_with_data ? 10'd1 : 10'd0};
+            tx_buf_q[1] <= {my_bus_q, my_dev_q, 3'd0,  // Completer ID
+                            cpl_status, 1'b0, cpl_byte_count};
+            tx_buf_q[2] <= {requester_id, tag, 1'b0, cpl_lower_addr};
+            tx_buf_q[3] <= bswap32(cpl_data);
+            tx_last_q   <= cpl_with_data ? 2'd3 : 2'd2;
+            tx_idx_q    <= '0;
+            state_q     <= S_TX;
+          end
+        end
+
+        S_TX: begin
+          if (tx_ready && !tx_rq) begin
+            tx_idx_q <= tx_idx_q + 2'd1;
+            if (tx_eop) state_q <= S_RX;
+          end
+        end
+
+        default: state_q <= S_RX;
+      endcase
+    end
+  end
+
+endmodule

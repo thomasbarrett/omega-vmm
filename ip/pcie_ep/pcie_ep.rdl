@@ -1,0 +1,11 @@
+property pci_vendor_id        { type = longint unsigned; component = addrmap; };
+property pci_device_id        { type = longint unsigned; component = addrmap; };
+property pci_revision         { type = longint unsigned; component = addrmap; };
+property pci_class_code       { type = longint unsigned; component = addrmap; };
+property pci_subsys_vendor_id { type = longint unsigned; component = addrmap; };
+property pci_subsys_id        { type = longint unsigned; component = addrmap; };
+property pci_bar0_size        { type = longint unsigned; component = addrmap; };
+property pci_msix_vectors     { type = longint unsigned; component = addrmap; };
+property pci_msix_offset      { type = longint unsigned; component = addrmap; };
+// Gives the node a virtio PCI capability of this cfg_type.
+property virtio_pci_cap       { type = longint unsigned; component = addrmap | regfile | reg; };

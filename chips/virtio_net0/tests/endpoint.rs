@@ -1,0 +1,3 @@
+use virtio_net0::VirtioNet0Top;
+
+pcie_ep::endpoint_conformance!(VirtioNet0Top);

@@ -1,0 +1,20 @@
+name: Host setup
+description: Host packages, KVM access and a tap pair for the runner user, and the download cache
+runs:
+  using: composite
+  steps:
+    - name: Host packages
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q $(cat apt-requirements.txt)
+    - name: KVM access
+      shell: bash
+      run: tools/enable-kvm.sh
+    - name: Tap pair
+      shell: bash
+      run: tools/tap-pair.sh
+    - uses: actions/cache@v4
+      with:
+        path: ~/.cache/pcie
+        key: downloads-${{ hashFiles('versions.env') }}

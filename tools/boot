@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Boot a guest with a chip's RTL model attached over vfio-user.
+
+RUST_LOG=debug logs every TLP to the device log.
+"""
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+TOP = Path(__file__).resolve().parent.parent
+CHIPS = sorted(p.name for p in TOP.glob("chips/*"))
+EXIT = re.compile(rb"^EXIT: (\d+)")
+
+
+def main() -> int:
+    args = parse_args()
+    chip = args.chip
+    out = TOP / "build" / chip
+    run = out / args.tap if args.tap else out
+    run.mkdir(parents=True, exist_ok=True)
+
+    if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        sys.exit("no access to /dev/kvm: 'sudo usermod -aG kvm $USER', log in again")
+
+    targets = ["fetch"]
+    if not args.sim:
+        targets.append("sim")
+    if not args.initramfs:
+        targets.append("initramfs")
+    if subprocess.run(
+        ["make", "-s", "-C", TOP, f"CHIP={chip}", *targets], check=False
+    ).returncode:
+        sys.exit("build failed")
+
+    kver = versions()["KVER"]
+    sim = args.sim or TOP / "target/release" / f"vfio-user-{chip}"
+    kernel = args.kernel or TOP / "build/kernel" / kver / "vmlinuz"
+    initramfs = args.initramfs or out / "initramfs.cpio"
+    busybox = TOP / "build/bin/busybox"
+    command = f"sh /usr/share/e2e/{chip}.sh" if args.e2e else args.exec
+
+    overlays = list(args.overlay)
+    if args.module or command:
+        extra = run / "boot"
+        shutil.rmtree(extra, ignore_errors=True)
+        (extra / "lib/modules").mkdir(parents=True)
+        for ko in args.module:
+            shutil.copy(ko, extra / "lib/modules")
+        if command:
+            (extra / "exec").write_text(command + "\n")
+        overlays.append(extra)
+    if overlays:
+        initramfs = concat_cpio(initramfs, overlays, run / "boot.cpio", busybox)
+
+    sim_log = run / "sim.log"
+    # Socket paths are limited to 108 bytes, so not under build/.
+    with tempfile.TemporaryDirectory(prefix="pcie.") as sockdir:
+        sock = Path(sockdir) / "vfio-user.sock"
+        trace = ["--trace", run / "trace.vcd"] if args.trace else []
+        tap = ["--tap", args.tap] if args.tap else []
+        with open(sim_log, "w") as log:
+            device = subprocess.Popen([sim, "--socket", sock, *trace, *tap], stderr=log)
+        try:
+            for _ in range(50):
+                if sock.is_socket() or device.poll() is not None:
+                    break
+                time.sleep(0.1)
+            if not sock.is_socket():
+                sys.exit(f"{sim.name} did not start; see {sim_log}")
+            vm: list[str | os.PathLike[str]] = [
+                TOP / "build/bin/cloud-hypervisor",
+                "--kernel", kernel,
+                "--initramfs", initramfs,
+                "--cmdline", " ".join(["console=ttyS0 panic=-1", *args.cmdline]),
+                "--cpus", "boot=1",
+                "--memory", "size=512M,shared=on",
+                "--user-device", f"socket={sock}",
+                "--serial", "tty", "--console", "off",
+            ]  # fmt: skip
+            if not command:
+                rc = subprocess.run(vm, check=False).returncode
+                print(f"device log: {sim_log}", file=sys.stderr)
+                return rc
+            return run_command(vm, args.timeout, run / "console.log", sim_log)
+        finally:
+            device.terminate()
+            device.wait()
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(
+        prog="tools/boot",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("chip", choices=CHIPS, help="%(choices)s")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--exec",
+        metavar="CMD",
+        help="run CMD in the guest, power off, exit with its status",
+    )
+    mode.add_argument(
+        "--e2e", action="store_true", help="run the chip's tests/e2e.sh"
+    )
+    p.add_argument(
+        "--module",
+        metavar="KO",
+        type=existing,
+        action="append",
+        default=[],
+        help="load this kernel module at boot, replacing the drivers/ module of its name",
+    )
+    p.add_argument(
+        "--overlay",
+        metavar="PATH",
+        type=existing,
+        action="append",
+        default=[],
+        help="add files to the guest: a directory (copied to /) or a cpio archive; "
+        "later files win",
+    )
+    p.add_argument(
+        "--kernel",
+        metavar="PATH",
+        type=existing,
+        help="boot this kernel instead of the pinned one",
+    )
+    p.add_argument(
+        "--initramfs",
+        metavar="PATH",
+        type=existing,
+        help="base initramfs instead of the built one",
+    )
+    p.add_argument(
+        "--sim",
+        metavar="PATH",
+        type=existing,
+        help="serve the device with this binary instead of target/release/vfio-user-<chip>",
+    )
+    p.add_argument(
+        "--cmdline",
+        metavar="ARGS",
+        action="append",
+        default=[],
+        help="extra kernel command line arguments",
+    )
+    p.add_argument(
+        "--timeout",
+        metavar="SECS",
+        type=int,
+        default=120,
+        help="time limit for --exec and --e2e (default %(default)s, 0 = none)",
+    )
+    p.add_argument(
+        "--tap",
+        metavar="NAME",
+        help="connect the chip's Ethernet port to this tap interface "
+        "(tools/tap-pair.sh makes two); logs and waveform go to build/<chip>/NAME/",
+    )
+    p.add_argument(
+        "--trace",
+        action="store_true",
+        help="record a waveform to build/<chip>/trace.vcd",
+    )
+    return p.parse_args()
+
+
+def existing(path: str) -> Path:
+    p = Path(path).resolve()
+    if not p.exists():
+        raise argparse.ArgumentTypeError(f"{path} does not exist")
+    return p
+
+
+def versions() -> dict[str, str]:
+    pins = {}
+    for line in (TOP / "versions.env").read_text().splitlines():
+        if m := re.fullmatch(r"(\w+)=([^$]*)", line):
+            pins[m[1]] = m[2]
+    return pins
+
+
+def concat_cpio(base: Path, overlays: list[Path], out: Path, busybox: Path) -> Path:
+    with open(out, "wb") as f:
+        f.write(base.read_bytes())
+        for o in overlays:
+            if o.is_dir():
+                names = subprocess.run(
+                    ["find", "."], cwd=o, capture_output=True, check=True
+                ).stdout
+                subprocess.run(
+                    [busybox, "cpio", "-o", "-H", "newc"],
+                    cwd=o,
+                    input=names,
+                    stdout=f,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                )
+            else:
+                f.write(o.read_bytes())
+    return out
+
+
+def run_command(
+    vm: list[str | os.PathLike[str]], timeout: int, console_log: Path, sim_log: Path
+) -> int:
+    proc = subprocess.Popen(vm, stdout=subprocess.PIPE)
+    timed_out = threading.Event()
+
+    def expire() -> None:
+        timed_out.set()
+        proc.terminate()
+
+    timer = threading.Timer(timeout, expire)
+    if timeout:
+        timer.start()
+    status = None
+    with open(console_log, "wb") as log:
+        assert proc.stdout
+        for line in proc.stdout:
+            sys.stdout.buffer.write(line)
+            sys.stdout.flush()
+            log.write(line)
+            if m := EXIT.match(line):
+                status = int(m[1])
+    proc.wait()
+    timer.cancel()
+    print(f"device log: {sim_log}, console log: {console_log}", file=sys.stderr)
+    if status is None:
+        if timed_out.is_set():
+            print(f"timed out after {timeout}s", file=sys.stderr)
+        else:
+            print("the guest stopped without reporting an exit status", file=sys.stderr)
+        return 1
+    return status
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
