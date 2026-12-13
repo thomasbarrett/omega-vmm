@@ -1,8 +1,10 @@
-use crate::common::*;
 use crate::*;
-use pcie_bridge::cfg;
 use pcie_bridge::chip::Chip;
-use pcie_bridge::testing::NOWHERE;
+use pcie_bridge::testing::{NOWHERE, msix_vectors};
+use pcie_spec::virtio::common::*;
+use pcie_spec::virtio::{ISR_CONFIG, ISR_QUEUE, NO_VECTOR};
+use virtio_bindings::virtio_config::*;
+use virtio_bindings::virtio_ring::*;
 
 #[derive(Debug)]
 pub struct Virtio<C: Chip> {
@@ -39,7 +41,7 @@ impl<C: Chip> Virtio<C> {
     fn assert_needs_reset(&self, d: &mut Driver<C>) {
         let q = self.nop_queue;
         d.kick(q);
-        assert_ne!(d.status() & NEEDS_RESET, 0, "needs reset");
+        assert_ne!(d.status() & VIRTIO_CONFIG_S_NEEDS_RESET, 0, "needs reset");
         assert_eq!(d.rc.take_msis(), [0], "the configuration vector");
         assert_eq!(d.isr(), ISR_CONFIG);
         assert_eq!(d.take_used(q), None);
@@ -73,14 +75,17 @@ pub fn features_ok_needs_version_1_and_nothing_unoffered<C: Chip>(chip: &Virtio<
     let unoffered = 1 << (!chip.features).trailing_zeros();
     for (features, ok) in [
         (chip.features, true),
-        (VERSION_1, true),
-        (chip.features & !VERSION_1, false),
+        (1 << VIRTIO_F_VERSION_1, true),
+        (chip.features & !(1 << VIRTIO_F_VERSION_1), false),
         (chip.features | unoffered, false),
     ] {
         d.reset();
-        d.set_status(ACKNOWLEDGE | DRIVER);
+        d.set_status(VIRTIO_CONFIG_S_ACKNOWLEDGE | VIRTIO_CONFIG_S_DRIVER);
         assert_eq!(d.negotiate(features), ok, "{features:#x}");
-        assert_eq!(d.status() & (ACKNOWLEDGE | DRIVER), ACKNOWLEDGE | DRIVER);
+        assert_eq!(
+            d.status() & (VIRTIO_CONFIG_S_ACKNOWLEDGE | VIRTIO_CONFIG_S_DRIVER),
+            VIRTIO_CONFIG_S_ACKNOWLEDGE | VIRTIO_CONFIG_S_DRIVER
+        );
         for sel in 0..2 {
             d.set_common(DRIVER_FEATURE_SELECT, sel);
             let half = features >> (32 * sel) & 0xffff_ffff;
@@ -91,7 +96,7 @@ pub fn features_ok_needs_version_1_and_nothing_unoffered<C: Chip>(chip: &Virtio<
 
 pub fn vectors_the_device_lacks_read_no_vector<C: Chip>(chip: &Virtio<C>) {
     let mut d = chip.driver();
-    let vectors = u64::from((d.rc.cfg_read(cfg::MSIX_CAP) >> 16 & 0x7ff) + 1);
+    let vectors = u64::from(msix_vectors(&mut d.rc));
     d.set_common(QUEUE_SELECT, u64::from(chip.queues - 1));
     for reg in [CONFIG_MSIX_VECTOR, QUEUE_MSIX_VECTOR] {
         d.set_common(reg, vectors - 1);
@@ -111,7 +116,7 @@ pub fn queues_past_the_last_read_zero<C: Chip>(chip: &Virtio<C>) {
     d.set_common(QUEUE_ENABLE, 1);
     d.set_common(QUEUE_DESC, 0x1000);
     for reg in [QUEUE_SIZE, QUEUE_MSIX_VECTOR, QUEUE_ENABLE, QUEUE_DESC] {
-        assert_eq!(d.common(reg), 0, "{reg:?}");
+        assert_eq!(d.common(reg), 0, "{reg:#x}");
     }
     for q in 0..chip.queues {
         d.set_common(QUEUE_SELECT, u64::from(q));
@@ -136,7 +141,7 @@ pub fn queue_registers_hold_what_the_driver_writes<C: Chip>(chip: &Virtio<C>) {
         d.set_common(QUEUE_SELECT, u64::from(q));
         assert_eq!(d.common(QUEUE_SIZE), u64::from(q) + 16);
         for (i, &reg) in regs.iter().enumerate() {
-            assert_eq!(d.common(reg), value(q, i), "queue {q} {reg:?}");
+            assert_eq!(d.common(reg), value(q, i), "queue {q} {reg:#x}");
         }
     }
 }
@@ -155,7 +160,7 @@ pub fn reset_restores_the_device<C: Chip>(chip: &Virtio<C>) {
         assert_eq!(d.common(QUEUE_ENABLE), 0);
         assert_eq!(d.common(QUEUE_DESC), 0);
     }
-    d.set_status(ACKNOWLEDGE | DRIVER);
+    d.set_status(VIRTIO_CONFIG_S_ACKNOWLEDGE | VIRTIO_CONFIG_S_DRIVER);
     d.set_common(DRIVER_FEATURE_SELECT, 1);
     assert_eq!(d.common(DRIVER_FEATURE), 0);
     d.restart();
@@ -165,14 +170,14 @@ pub fn reset_restores_the_device<C: Chip>(chip: &Virtio<C>) {
 pub fn work_waits_for_driver_ok<C: Chip>(chip: &Virtio<C>) {
     let q = chip.nop_queue;
     let mut d = chip.driver();
-    d.set_status(ACKNOWLEDGE | DRIVER);
+    d.set_status(VIRTIO_CONFIG_S_ACKNOWLEDGE | VIRTIO_CONFIG_S_DRIVER);
     assert!(d.negotiate(chip.features));
     d.set_queue(q, u32::from(q) + 1);
     let (head, len) = chip.add_nop(&mut d);
     d.kick(q);
     assert_eq!(d.take_used(q), None);
     let status = d.status();
-    d.set_status(status | DRIVER_OK);
+    d.set_status(status | VIRTIO_CONFIG_S_DRIVER_OK);
     assert_eq!(
         d.take_used(q),
         Some((u32::from(head), len)),
@@ -211,7 +216,7 @@ pub fn completions_raise_the_queue_vector_unless_suppressed<C: Chip>(chip: &Virt
     assert_eq!(d.isr(), ISR_QUEUE);
     assert_eq!(d.isr(), 0, "read clears");
 
-    d.set_avail_flags(q, AVAIL_F_NO_INTERRUPT);
+    d.set_avail_flags(q, VRING_AVAIL_F_NO_INTERRUPT);
     chip.assert_nop(&mut d);
     assert_eq!(d.rc.take_msis(), [0u32; 0], "no interrupt asked for");
     assert_eq!(d.isr(), 0);
@@ -233,8 +238,8 @@ pub fn a_descriptor_loop_needs_reset<C: Chip>(chip: &Virtio<C>) {
     let q = chip.nop_queue;
     let mut d = chip.ready(8);
     let buf = d.buffer(16, false);
-    d.set_desc(q, 0, buf, DESC_F_NEXT, 1);
-    d.set_desc(q, 1, buf, DESC_F_NEXT, 0);
+    d.set_desc(q, 0, buf, VRING_DESC_F_NEXT, 1);
+    d.set_desc(q, 1, buf, VRING_DESC_F_NEXT, 0);
     d.publish(q, 0);
     chip.assert_needs_reset(&mut d);
 }
@@ -243,7 +248,7 @@ pub fn a_next_past_the_queue_needs_reset<C: Chip>(chip: &Virtio<C>) {
     let q = chip.nop_queue;
     let mut d = chip.ready(8);
     let buf = d.buffer(16, false);
-    d.set_desc(q, 0, buf, DESC_F_NEXT, 8);
+    d.set_desc(q, 0, buf, VRING_DESC_F_NEXT, 8);
     d.publish(q, 0);
     chip.assert_needs_reset(&mut d);
 }
@@ -252,7 +257,7 @@ pub fn indirect_descriptors_need_reset<C: Chip>(chip: &Virtio<C>) {
     let q = chip.nop_queue;
     let mut d = chip.ready(8);
     let table = d.buffer(32, false);
-    d.set_desc(q, 0, table, DESC_F_INDIRECT, 0);
+    d.set_desc(q, 0, table, VRING_DESC_F_INDIRECT, 0);
     d.publish(q, 0);
     chip.assert_needs_reset(&mut d);
 }

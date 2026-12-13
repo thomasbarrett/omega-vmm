@@ -1,7 +1,7 @@
 use crate::backend::{self, Backend, CONFIG_REGION, MSIX_IRQ};
-use crate::cfg;
 use crate::chip::Chip;
 use crate::rc::{MSI_WINDOW, RootComplex};
+use pcie_spec::{CAP_MSIX, CMD_BUS_MASTER, CMD_MEM, COMMAND, find_cap, msix};
 use std::fs::{File, OpenOptions};
 use std::io::{PipeReader, Read};
 use std::os::fd::{AsRawFd, RawFd};
@@ -19,8 +19,8 @@ pub const NOWHERE: u64 = HOST + HOST_SIZE;
 pub const PAGE: u64 = 4096;
 
 pub fn enable_bar0(rc: &mut RootComplex<impl Chip>) {
-    rc.cfg_write(cfg::BAR0, 0xf, BAR0 as u32);
-    rc.cfg_write(cfg::COMMAND, 0x3, cfg::CMD_MEM_ENABLE);
+    rc.cfg_write(pcie_spec::BAR0, 0xf, BAR0 as u32);
+    rc.cfg_write(COMMAND, 0x3, CMD_MEM);
 }
 
 pub fn endpoint<C: Chip>() -> RootComplex<C> {
@@ -31,18 +31,27 @@ pub fn endpoint<C: Chip>() -> RootComplex<C> {
 
 pub fn master<C: Chip>() -> RootComplex<C> {
     let mut rc = endpoint();
-    rc.cfg_write(cfg::COMMAND, 0x3, cfg::CMD_MEM_ENABLE | cfg::CMD_BUS_MASTER);
+    rc.cfg_write(COMMAND, 0x3, CMD_MEM | CMD_BUS_MASTER);
     rc.memory.map_ram(HOST, HOST_SIZE);
     rc
 }
 
+pub fn msix_cap(rc: &mut RootComplex<impl Chip>) -> u16 {
+    find_cap(|reg| rc.cfg_read(reg), CAP_MSIX).expect("an MSI-X capability")
+}
+
+pub fn msix_vectors(rc: &mut RootComplex<impl Chip>) -> u32 {
+    let cap = msix_cap(rc);
+    (rc.cfg_read(cap) >> 16 & 0x7ff) + 1
+}
+
 pub fn enable_msix(rc: &mut RootComplex<impl Chip>) {
-    let vectors = (rc.cfg_read(cfg::MSIX_CAP) >> 16 & 0x7ff) + 1;
-    let table = BAR0 + u64::from(rc.cfg_read(cfg::MSIX_TABLE) & !7);
-    for v in 0..vectors {
+    let cap = msix_cap(rc);
+    let table = BAR0 + u64::from(rc.cfg_read(cap + msix::TABLE) & !7);
+    for v in 0..msix_vectors(rc) {
         rc.set_msix_entry(table, v, MSI_WINDOW.start, v, false);
     }
-    rc.cfg_write(cfg::MSIX_CAP, 0x8, cfg::MSIX_ENABLE);
+    rc.cfg_write(cap, 0x8, msix::ENABLE);
 }
 
 pub fn pattern(seed: u64, len: usize) -> Vec<u8> {
@@ -110,9 +119,8 @@ impl TestServer {
     }
 
     pub fn enable(&mut self) {
-        self.write32(CONFIG_REGION, u64::from(cfg::BAR0) * 4, BAR0 as u32);
-        let command = cfg::CMD_MEM_ENABLE | cfg::CMD_BUS_MASTER;
-        self.write32(CONFIG_REGION, u64::from(cfg::COMMAND) * 4, command);
+        self.write32(CONFIG_REGION, pcie_spec::BAR0.into(), BAR0 as u32);
+        self.write32(CONFIG_REGION, COMMAND.into(), CMD_MEM | CMD_BUS_MASTER);
     }
 
     pub fn map_memory(&mut self, addr: u64, size: u64) -> File {
@@ -140,9 +148,13 @@ impl TestServer {
         self.client
             .set_irqs(MSIX_IRQ, flags, 0, self.vectors, &fds)
             .unwrap();
-        let control = u64::from(cfg::MSIX_CAP) * 4 + 3;
+        let cap = find_cap(|reg| self.read32(CONFIG_REGION, reg.into()), CAP_MSIX).unwrap();
         self.client
-            .region_write(CONFIG_REGION, control, &[(cfg::MSIX_ENABLE >> 24) as u8])
+            .region_write(
+                CONFIG_REGION,
+                u64::from(cap) + 3,
+                &[(msix::ENABLE >> 24) as u8],
+            )
             .unwrap();
         self.msix = readers;
     }

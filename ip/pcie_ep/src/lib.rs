@@ -7,6 +7,14 @@ use std::path::Path;
 
 pcie_verilate::include_model!(pcie_ep_tb);
 
+/// Where pcie_ep puts its capabilities: PCI Express, MSI-X, then the
+/// chip's own from `Identity::caps`.
+pub const PCIE_CAP: u16 = 0x40;
+pub const MSIX_CAP: u16 = 0x80;
+pub const CAPS: u16 = 0x90;
+/// The Pending Bit Array, past the MSI-X table in the same page.
+pub const MSIX_PBA_OFFSET: u64 = 0x800;
+
 pub const IDENTITY: Identity = Identity {
     vendor_id: 0x1234,
     device_id: 0x0e90,

@@ -6,13 +6,13 @@ insert_final_newline = true
 trim_trailing_whitespace = true
 charset = utf-8
 
-[{*.{sv,svh,rs,py,sh,toml,yml,core,rdl},guest/init,tools/boot}]
+[{*.{sv,svh,rs,py,sh,toml,yml,core,rdl},guest/init}]
 indent_style = space
 
 [*.{sv,svh,core,yml,rdl}]
 indent_size = 2
 
-[{*.{rs,py,sh,toml},guest/init,tools/boot}]
+[{*.{rs,py,sh,toml},guest/init}]
 indent_size = 4
 
 [{*.c,*.h,Makefile,Kbuild}]

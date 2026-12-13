@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-Layout and terms: [CONTRIBUTING.md](CONTRIBUTING.md). Design notes live in
+Layout: [README.md](README.md#layout); pull requests and commits:
+[CONTRIBUTING.md](CONTRIBUTING.md). Design notes live in
 each component's header comment.
 
 - `make test` runs the RTL and bridge tests in seconds, no VM (`cargo test`
