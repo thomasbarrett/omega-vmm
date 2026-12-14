@@ -56,19 +56,19 @@ make all
 ```
 
 `make all` downloads the toolchain and kernel that [`versions.env`](versions.env)
-pins. It then builds `vmm`, `vmm-remote`, a device server for each RTL
+pins. It then builds `omega-vmm`, `vmm-remote`, a device server for each RTL
 device, and a busybox guest image, `build/guest.cpio`.
 
 ### Booting Linux
 
 ```sh
 export PATH=$PWD/target/release:$PATH
-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
+omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
     --cpus 2 --memory 1G \
     --root-port id=rp0 --disk path=disk.img,bus=rp0
 ```
 
-The console is on the terminal; Ctrl-A x quits. `vmm` exits when the guest
+The console is on the terminal; Ctrl-A x quits. `omega-vmm` exits when the guest
 powers off.
 
 ### Attaching a Device
@@ -78,7 +78,7 @@ port:
 
 ```sh
 vfio-user-virtio_blk0 --socket /tmp/blk.sock &
-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
+omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
     --root-port id=rp0 --vfio-user socket=/tmp/blk.sock,bus=rp0
 ```
 
@@ -100,7 +100,7 @@ or device in a port. Every root port and every switch downstream port is a
 hot-plug slot.
 
 ```sh
-vmm ... --api-socket /tmp/vmm.sock \
+omega-vmm ... --api-socket /tmp/vmm.sock \
     --root-port id=rp0,iommu=on --root-port id=rp1 \
     --switch id=sw0,bus=rp0,ports=2 \
     --vfio-user socket=/tmp/pf.sock,bus=sw0.0,vfs=/tmp/vf0.sock:/tmp/vf1.sock \
@@ -120,7 +120,7 @@ vmm ... --api-socket /tmp/vmm.sock \
 vmm-remote --api-socket /tmp/vmm.sock ports
 vmm-remote --api-socket /tmp/vmm.sock plug rp1 --vfio-user socket=/tmp/hot.sock
 vmm-remote --api-socket /tmp/vmm.sock unplug rp1
-vmm-remote --api-socket /tmp/vmm.sock info > vm.json    # vmm --config vm.json
+vmm-remote --api-socket /tmp/vmm.sock info > vm.json    # omega-vmm --config vm.json
 ```
 
 The API is REST over a Unix socket. [`vmm/vmm/src/api.rs`](vmm/vmm/src/api.rs)

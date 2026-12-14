@@ -18,7 +18,7 @@ To add a chip, copy one in `chips/`, rename it, give it a Device ID in its
 ```
 vmm: wait for a device server that is still starting
 
-Scripts had to poll for the socket before starting vmm.
+Scripts had to poll for the socket before starting omega-vmm.
 
 Fixes #12
 ```
