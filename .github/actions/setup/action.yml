@@ -16,5 +16,5 @@ runs:
       run: tools/tap-pair.sh
     - uses: actions/cache@v4
       with:
-        path: ~/.cache/pcie
+        path: ~/.cache/omega-vmm
         key: downloads-${{ hashFiles('versions.env') }}

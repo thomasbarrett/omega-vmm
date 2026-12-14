@@ -1,4 +1,4 @@
-# pcie-sim
+# omega-vmm
 
 [![CI](https://github.com/thomasbarrett/pcie-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/thomasbarrett/pcie-sim/actions/workflows/ci.yml)
 
@@ -70,13 +70,13 @@ examples/boot.sh virtio_blk0
 
 `virtio_net0` moves frames between its virtqueues and an Ethernet port,
 which its server connects to a host tap. [`tools/tap-pair.sh`](tools/tap-pair.sh)
-makes taps `pcie-tap0` and `pcie-tap1` on a bridge where the host is
+makes taps `omega-tap0` and `omega-tap1` on a bridge where the host is
 10.0.0.1, so two guests share a network with the host:
 
 ```sh
 tools/tap-pair.sh
-examples/boot.sh virtio_net0 --tap pcie-tap0    # in one terminal
-examples/boot.sh virtio_net0 --tap pcie-tap1    # in another
+examples/boot.sh virtio_net0 --tap omega-tap0    # in one terminal
+examples/boot.sh virtio_net0 --tap omega-tap1    # in another
 ```
 
 In each guest, `ip link set eth0 up && ip addr add 10.0.0.2/24 dev eth0`
@@ -92,13 +92,13 @@ it.
 ```sh
 vmm ... --root-port id=rp0 --root-port id=rp1 \
     --disk path=disk.img,serial=0001,bus=rp0 \
-    --net tap=pcie-tap0,bus=rp1
+    --net tap=omega-tap0,bus=rp1
 ```
 
 |  | Chips | `vmm` |
 | --- | --- | --- |
 | virtio-blk | 1 MiB of RTL RAM; flush and segment limit | `path=` file or block device through io_uring; flush, segment limit, `readonly=on`, `queues=N` request queues, `serial=` |
-| virtio-net | a tap through the server's `--tap` | `tap=`; checksum and TSO offloads both ways, mergeable receive buffers, `mac=`, link status, and `queues=N` pairs on a multi-queue tap such as `pcie-mq0` |
+| virtio-net | a tap through the server's `--tap` | `tap=`; checksum and TSO offloads both ways, mergeable receive buffers, `mac=`, link status, and `queues=N` pairs on a multi-queue tap such as `omega-mq0` |
 | either | split rings | split rings with indirect descriptors and event index |
 
 With `queues=N` the guest picks how many queue pairs to use through the
@@ -137,7 +137,7 @@ A chip's server listens on a socket, and `vmm` attaches it:
 
 ```sh
 export PATH=$PWD/target/release:$PATH
-vfio-user-virtio_net0 --socket /tmp/net.sock --tap pcie-tap0 &
+vfio-user-virtio_net0 --socket /tmp/net.sock --tap omega-tap0 &
 vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
     --root-port id=rp0 --vfio-user socket=/tmp/net.sock,bus=rp0
 ```

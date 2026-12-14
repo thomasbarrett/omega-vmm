@@ -5,7 +5,7 @@ use pcie_sim::chip::{Chip, ChipIn, ChipOut};
 use std::collections::VecDeque;
 use std::path::Path;
 
-pcie_verilate::include_model!(pcie_ep_tb);
+omega_verilate::include_model!(pcie_ep_tb);
 
 /// Where `pcie_ep` puts its capabilities: PCI Express, MSI-X, then the
 /// chip's own from `Identity::caps`.
