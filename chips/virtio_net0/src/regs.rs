@@ -2,7 +2,7 @@
 
 pub const SIZE: u64 = 0x50;
 
-pub const IDENTITY: pcie_bridge::Identity = pcie_bridge::Identity {
+pub const IDENTITY: pcie_sim::Identity = pcie_sim::Identity {
     vendor_id: 0x1af4,
     device_id: 0x1041,
     revision: 0x01,

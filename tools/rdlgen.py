@@ -154,7 +154,7 @@ def rust(top: AddrmapNode, ident: dict[str, int], dws: list[int], header: str) -
         "\n",
         f"pub const SIZE: u64 = {top.size:#x};\n",
         "\n",
-        "pub const IDENTITY: pcie_bridge::Identity = pcie_bridge::Identity {\n",
+        "pub const IDENTITY: pcie_sim::Identity = pcie_sim::Identity {\n",
         *(f"    {name}: {rust_hex(ident[name], bits)},\n" for name, bits in IDENTITY.items()),
         "    caps: &[",
         *(f"\n        {rust_hex(dw)}," for dw in dws),

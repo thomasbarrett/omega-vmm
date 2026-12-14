@@ -1,7 +1,7 @@
 pub mod conformance;
 
-use pcie_bridge::Identity;
-use pcie_bridge::chip::{Chip, ChipIn, ChipOut};
+use pcie_sim::Identity;
+use pcie_sim::chip::{Chip, ChipIn, ChipOut};
 use std::collections::VecDeque;
 use std::path::Path;
 

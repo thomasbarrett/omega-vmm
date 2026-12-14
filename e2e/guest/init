@@ -1,0 +1,31 @@
+#!/bin/busybox sh
+/bin/busybox --install -s /bin
+export PATH=/bin
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+
+echo
+echo "=== PCI devices: address class vendor:device ==="
+for d in /sys/bus/pci/devices/*; do
+    echo "${d##*/} $(cat "$d/class") $(cat "$d/vendor"):$(cat "$d/device")"
+done
+
+for ko in /lib/modules/*.ko; do
+    [ -e "$ko" ] || continue
+    echo "=== insmod ${ko##*/} ==="
+    insmod "$ko"
+done
+
+# run="CMD" on the kernel command line runs CMD instead of a shell, and
+# vmm exits with its status, which the guest writes to I/O port 0x604.
+if [ -n "$run" ]; then
+    sh -c "$run"
+    printf "\\$(printf %o $?)" | dd of=/dev/port bs=1 seek=$((0x604)) 2>/dev/null
+    poweroff -f
+fi
+
+echo
+echo "Tests: e2e-guest --help; 'poweroff -f' to exit."
+exec setsid cttyhack sh

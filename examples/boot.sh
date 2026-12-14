@@ -1,5 +1,6 @@
 #!/bin/sh
-# A guest with one chip behind root port rp0, and its shell; Ctrl-A x quits.
+# A guest with one chip behind root port rp0 and its IOMMU, and its shell;
+# Ctrl-A x quits.
 # More arguments go to the chip's server:
 #   examples/boot.sh nvme0 --trace nvme0.vcd
 #   examples/boot.sh virtio_net0 --tap pcie-tap0
@@ -13,5 +14,5 @@ trap 'kill $(jobs -p) 2>/dev/null; rm -f "$sock"' EXIT
 
 vfio-user-$chip --socket "$sock" "$@" 2>"build/$chip/sim.log" &
 vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
-    --root-port id=rp0 \
+    --root-port id=rp0,iommu=on \
     --vfio-user socket="$sock",bus=rp0

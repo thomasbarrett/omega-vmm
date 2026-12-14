@@ -44,7 +44,7 @@ disk is `/dev/vda`. Ctrl-A x quits.
       │ config and MMIO accesses
  vmm/              KVM; PCI Express hierarchy: root ports, switches, hot-plug, SR-IOV
       │ vfio-user socket
- crates/bridge     vfio-user server → root complex → TLPs
+ sim/              vfio-user server → root complex → TLPs
       │ 32-bit TLP stream (valid/ready, sop/eop)
  chips/*           Verilated chip: pcie_ep IP, register block, device logic
 ```
@@ -111,20 +111,25 @@ spreads received frames over queues someone reads.
 check the requirements of [virtio 1.4](https://docs.oasis-open.org/virtio/virtio/v1.4/virtio-v1.4.html)
 that apply to it, each test naming its sections:
 
-- [`transport.rs`](ip/virtio_pci/src/transport.rs): PCI IDs, capabilities,
+- [`transport.rs`](ip/virtio_pci/src/suite/transport.rs): PCI IDs, capabilities,
   common configuration, feature negotiation, status, MSI-X vectors, ISR
   status, reset, and `DEVICE_NEEDS_RESET`.
-- [`ring.rs`](ip/virtio_pci/src/ring.rs): split virtqueues, from what the
+- [`ring.rs`](ip/virtio_pci/src/suite/ring.rs): split virtqueues, from what the
   device may write to index wrap, notification suppression, indirect
   tables and malformed rings.
-- [`blk.rs`](ip/virtio_pci/src/blk.rs) and [`net.rs`](ip/virtio_pci/src/net.rs):
+- [`blk.rs`](ip/virtio_pci/src/suite/blk.rs) and [`net.rs`](ip/virtio_pci/src/suite/net.rs):
   each device type's configuration, request and header framing, errors
   and features.
 
-The same tests run against the Verilated chips (`chips/virtio_*/tests/virtio.rs`)
-and the VMM's devices (`vmm/src/virtio/tests.rs`). Where a device does
-not offer an optional feature, the test checks that it refuses it. The
-chips' guest tests, `chips/virtio_*/tests/e2e.sh`, run against both too.
+The same tests run against the Verilated chips (`chips/virtio_*/tests/virtio.rs`),
+virtio_blk0 also over its vfio-user server, and the VMM's devices
+(`vmm/virtio/src/tests.rs`), each told what disk it serves and reaching the
+driver's memory at other addresses, as an IOMMU would put it. Where a
+device does not offer an optional feature, the test checks that it refuses
+it. [`platform.rs`](ip/virtio_pci/src/suite/platform.rs) asks one thing beyond
+the spec: as PCIe devices whose DMA the platform translates, all of them
+require `VIRTIO_F_ACCESS_PLATFORM`. The virtio chips' guest tests run
+against both too.
 
 ## Running a VM
 
@@ -152,12 +157,12 @@ one VM and exits when it goes away.
 ### The guest
 
 `build/guest.cpio` is busybox with every chip's kernel modules, which it
-loads at boot, and every chip's tests in `/usr/share/e2e`. `run=` on the
-kernel command line runs a command instead of a shell, and `vmm` exits with
-its status:
+loads at boot, and the end-to-end tests, `e2e-guest`, a static binary built
+from [`e2e/guest/`](e2e/guest). `run=` on the kernel command line runs a command
+instead of a shell, and `vmm` exits with its status:
 
 ```sh
-vmm ... --cmdline 'console=hvc0 run="sh /usr/share/e2e/virtio_blk0.sh"'
+vmm ... --cmdline 'console=hvc0 run="e2e-guest virtio-blk --serial 0001 --sectors 2048"'
 ```
 
 Later `--initramfs` archives add files or replace earlier ones, such as your
@@ -194,8 +199,24 @@ vmm-remote --api-socket /tmp/vmm.sock info > vm.json    # vmm --config vm.json b
 ```
 
 The API is REST, so `curl --unix-socket /tmp/vmm.sock localhost/v1/ports`
-works too; [`vmm/src/api.rs`](vmm/src/api.rs) lists the endpoints.
+works too; [`vmm/vmm/src/api.rs`](vmm/vmm/src/api.rs) lists the endpoints.
 `vmm --help` and `vmm-remote --help` list the rest.
+
+### IOMMU
+
+`iommu=on` puts a root port behind a virtio-iommu, which an ACPI VIOT table
+tells the guest of. Everything below the port, hot-plugged or a VF, has
+its DMA translated, and ACS on every port gives each function an IOMMU
+group of its own, so the guest can hand it to VFIO:
+
+```sh
+vmm ... --root-port id=rp0,iommu=on --vfio-user socket=/tmp/blk.sock,bus=rp0
+```
+
+The virtio-iommu does not remap interrupts, so in the guest VFIO needs
+`allow_unsafe_interrupts=1`, a parameter of `iommufd` and of
+`vfio_iommu_type1`. `e2e-guest virtio-blk` drives virtio-blk through
+iommufd from user space, to see the device reach only what is mapped.
 
 ## Debugging
 
@@ -208,14 +229,15 @@ RUST_LOG=debug examples/boot.sh virtio_blk0    # every TLP, in build/virtio_blk0
 ## Tests
 
 ```sh
-make test                        # RTL, bridge, conformance and VMM tests; no VM
-make e2e CHIP=virtio_net0        # boot a guest and run the chip's tests/e2e.sh
+make test                        # RTL, simulator, conformance and VMM tests; no VM
+make e2e CHIP=virtio_net0        # boot a guest and run e2e-guest virtio-net
 make vmm-e2e                     # SR-IOV and hot-plug; the VMM's virtio devices
 make check CHIP=virtio_net0      # lint, generated files, synthesis, tests, e2e
 ```
 
-`make e2e CHIP=virtio_net0` and `make vmm-e2e` need the taps
-`tools/tap-pair.sh` makes. `make` lists every target.
+Both boot guests with `target/release/e2e` ([`e2e/runner`](e2e/runner)),
+every chip behind an IOMMU, and need the taps `tools/tap-pair.sh` makes.
+`make` lists every target.
 
 ## Without building
 
@@ -240,14 +262,20 @@ chips/<chip>/   a design with its own PCI Device ID: RTL, <chip>.rdl, its
                 vfio-user server, tests/, kernel-modules
 ip/             RTL shared by chips: pcie_ep (the PCIe endpoint),
                 virtio_pci (the virtio transport and virtqueues, and the
-                conformance suite), spram
+                conformance suite with the driver it runs), spram
 drivers/        out-of-tree Linux kernel modules
-crates/         bridge (root complex, vfio-user server), spec (register
-                layouts), tap, verilate (Verilated models as Rust types)
-vmm/            the KVM VMM, its virtio devices, and vmm-remote
-guest/          the guest's init and e2e helpers
+crates/         what hosts and devices share: spec (PCI registers),
+                virtio-spec, host (a function as a test drives it), tap
+sim/            pcie-sim (a chip's model in a simulated root complex),
+                vfio-user-chip (its server), verilate (Verilated models
+                as Rust types)
+vmm/            the KVM VMM: api (the VM as JSON, and vmm-remote), pci,
+                virtio and vfio-user (its devices), vmm (KVM and the rest)
+e2e/            protocol (what a guest tells the host), guest (its init,
+                and e2e-guest: a check for each class of device), runner
+                (e2e, which boots guests to run them)
 examples/       scripts that boot a VM with chips
-tools/          downloads, guest image, e2e runner, codegen, synthesis
+tools/          downloads, guest image, codegen, synthesis
 ```
 
 Code moves from a chip to `ip/` or `drivers/` when a second chip needs it.
