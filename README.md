@@ -5,10 +5,11 @@
 A KVM virtual machine monitor for devices written in SystemVerilog.
 
 The guest sees a PCI Express fabric: root ports, switches, hot-plug slots,
-SR-IOV, ACS and an IOMMU. Each device runs in its own process, attached
-to a port by a TLP link over a Unix socket or TCP, or by vfio-user. A
-device is Rust or Verilated RTL, and Linux drives either with its own
-unmodified driver.
+SR-IOV, ACS and an IOMMU. A device runs in its own process, attached to
+a port by a TLP link over a Unix socket or TCP, or by vfio-user; or it is
+a host PCI function the VMM opens through VFIO. A device is Rust,
+Verilated RTL or hardware, and Linux drives each with its own unmodified
+driver.
 
 ```sh
 sudo apt install $(cat apt-requirements.txt)    # and rustup, uv
@@ -33,6 +34,7 @@ omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
 | `virtio_blk0` | virtio-blk on on-chip RAM |
 | `accel0` | SR-IOV accelerator, [out-of-tree driver](drivers/accel) |
 | VMM | virtio-net, virtio-blk, virtio-iommu, virtio-console |
+| host PCI function | bound to vfio-pci: `--vfio`, or `omega-vfio` on a link |
 
 ## Tests
 
@@ -40,6 +42,8 @@ omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
 make test                  # RTL, conformance and VMM; no VM
 make e2e CHIP=nvme0        # boot Linux, test the device through its driver
 make vmm-e2e               # SR-IOV, hot-plug, the VMM's devices
+sudo tools/vfio-bind.sh 0000:01:00.0
+make vfio-e2e DEVICE=0000:01:00.0  # a host GPU through NVIDIA's driver
 ```
 
 ## Layout
@@ -48,9 +52,10 @@ make vmm-e2e               # SR-IOV, hot-plug, the VMM's devices
 | --- | --- |
 | [`chips/`](chips) | RTL devices: registers, SystemVerilog, tests |
 | [`ip/`](ip) | RTL shared by chips: PCIe endpoint, virtio transport |
-| [`sim/`](sim) | Verilator, and the server that runs a chip |
+| [`sim/`](sim) | Verilator, and the root complex a chip is tested in |
+| [`servers/`](servers) | a chip, or a host PCI function (`omega-vfio`), served on a link |
 | [`vmm/`](vmm) | `omega-vmm` and `omega-remote` |
-| [`crates/`](crates) | PCI, virtio and NVMe specs; the TLP link |
+| [`crates/`](crates) | PCI, virtio and NVMe specs; the TLP link; interrupts; VFIO |
 | [`e2e/`](e2e) | the guest's tests and their runner |
 | [`examples/`](examples) | SR-IOV, hot-plug, a VM from JSON |
 

@@ -1,18 +1,15 @@
 [package]
-name = "vmm-vfio-user"
+name = "vfio-cdev"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-anyhow.workspace = true
-log.workspace = true
+iommufd-bindings.workspace = true
+iommufd-ioctls.workspace = true
+libc.workspace = true
 pci-spec.workspace = true
-vmm-api.workspace = true
 vfio-bindings.workspace = true
-vfio_user.workspace = true
-vm-memory.workspace = true
-vmm-pci.workspace = true
 vmm-sys-util.workspace = true
 
 [lints]
