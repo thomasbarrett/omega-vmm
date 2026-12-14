@@ -1,6 +1,6 @@
 # omega-vmm
 
-[![CI](https://github.com/thomasbarrett/pcie-sim/actions/workflows/ci.yml/badge.svg)](https://github.com/thomasbarrett/pcie-sim/actions/workflows/ci.yml)
+[![CI](https://github.com/thomasbarrett/omega-vmm/actions/workflows/ci.yml/badge.svg)](https://github.com/thomasbarrett/omega-vmm/actions/workflows/ci.yml)
 
 ## 1. What is omega-vmm?
 
@@ -88,7 +88,7 @@ and a VM from a JSON description.
 
 ### Pre-built Device Servers
 
-Each [release](https://github.com/thomasbarrett/pcie-sim/releases) has
+Each [release](https://github.com/thomasbarrett/omega-vmm/releases) has
 the RTL device servers as static executables,
 `vfio-user-<device>-x86_64-linux`. They work with any vfio-user client.
 `gh attestation verify` confirms that this repository's CI built them.
