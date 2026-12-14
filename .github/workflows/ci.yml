@@ -37,7 +37,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dist
-          path: build/dist/vfio-user-*-x86_64-linux
+          path: build/dist/omega-*-x86_64-linux
           if-no-files-found: error
 
   release:
@@ -54,9 +54,9 @@ jobs:
           name: dist
       - uses: actions/attest-build-provenance@v2
         with:
-          subject-path: vfio-user-*-x86_64-linux
+          subject-path: omega-*-x86_64-linux
       - run: >-
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes
-          vfio-user-*-x86_64-linux
+          omega-*-x86_64-linux
         env:
           GH_TOKEN: ${{ github.token }}

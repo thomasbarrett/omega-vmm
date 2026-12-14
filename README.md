@@ -11,7 +11,8 @@ crates.
 The project is built for hardware-software co-design. A guest sees a PCI
 Express fabric built to the specification: root ports, switches, hot-plug
 slots, SR-IOV, ACS and an IOMMU. That fabric is distributed: each device
-runs in its own process and attaches to a port over
+runs in its own process and attaches to a port over a TLP link, a Unix
+socket or TCP connection carrying TLPs, or over
 [vfio-user](https://github.com/nutanix/libvfio-user/blob/master/docs/vfio-user.rst).
 A device can be written in software, or in SystemVerilog and simulated with
 Verilator, and the guest's unmodified Linux driver runs against either.
@@ -73,14 +74,17 @@ powers off.
 
 ### Attaching a Device
 
-A device server listens on a socket, and `--vfio-user` attaches it to a
-port:
+A device server listens on a Unix socket or TCP port, and `--tlp` links it
+to a port:
 
 ```sh
-vfio-user-virtio_blk0 --socket /tmp/blk.sock &
+omega-virtio_blk0 --tlp unix:/tmp/blk.sock &
 omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
-    --root-port id=rp0 --vfio-user socket=/tmp/blk.sock,bus=rp0
+    --root-port id=rp0 --tlp addr=unix:/tmp/blk.sock,bus=rp0
 ```
+
+The same server speaks vfio-user with `--vfio-user PATH`, which
+`omega-vmm --vfio-user socket=PATH` attaches.
 
 `examples/boot.sh <device>` does both. [`examples/`](examples) also builds
 an SR-IOV device behind a switch, a fabric of empty slots to hot-plug into,
@@ -90,7 +94,7 @@ and a VM from a JSON description.
 
 Each [release](https://github.com/thomasbarrett/omega-vmm/releases) has
 the RTL device servers as static executables,
-`vfio-user-<device>-x86_64-linux`. They work with any vfio-user client.
+`omega-<device>-x86_64-linux`. Over vfio-user they work with any client.
 `gh attestation verify` confirms that this repository's CI built them.
 
 ## 3. PCI Express Fabric
@@ -118,7 +122,7 @@ omega-vmm ... --api-socket /tmp/vmm.sock \
 
 ```sh
 omega-remote --api-socket /tmp/vmm.sock ports
-omega-remote --api-socket /tmp/vmm.sock plug rp1 --vfio-user socket=/tmp/hot.sock
+omega-remote --api-socket /tmp/vmm.sock plug rp1 --tlp addr=tcp:sim-host:5000
 omega-remote --api-socket /tmp/vmm.sock unplug rp1
 omega-remote --api-socket /tmp/vmm.sock info > vm.json    # omega-vmm --config vm.json
 ```
@@ -141,9 +145,9 @@ lists the endpoints.
 
 Each RTL device is built on [`pcie_ep`](ip/pcie_ep), a PCIe endpoint, and
 the virtio devices on [`virtio_pci`](ip/virtio_pci), the virtio transport.
-A device server runs the Verilated design and connects its TLP interface to
-vfio-user. `--trace` records a waveform, and `make CHIP=<device> wave`
-opens it.
+A device server runs the Verilated design and connects its TLP interface
+to the link, or to vfio-user. `--trace`
+records a waveform, and `make CHIP=<device> wave` opens it.
 
 ## 5. Conformance
 
@@ -172,8 +176,8 @@ omega-vmm is under active development, and its flags and API may change.
 
 - Guests boot directly from a kernel and initramfs. There is no firmware.
 - There is no snapshot, restore or live migration.
-- Devices attach through vfio-user. A transport that carries TLPs between
-  processes is planned, so that RTL devices can implement their own VFs.
+- SR-IOV VFs come from the VMM, one vfio-user server each; RTL devices on
+  a TLP link do not yet implement their own.
 
 ## 7. Relationship with rust-vmm
 
