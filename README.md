@@ -56,7 +56,7 @@ make all
 ```
 
 `make all` downloads the toolchain and kernel that [`versions.env`](versions.env)
-pins. It then builds `omega-vmm`, `vmm-remote`, a device server for each RTL
+pins. It then builds `omega-vmm`, `omega-remote`, a device server for each RTL
 device, and a busybox guest image, `build/guest.cpio`.
 
 ### Booting Linux
@@ -113,14 +113,14 @@ omega-vmm ... --api-socket /tmp/vmm.sock \
   guest learns of from an ACPI VIOT table. Every device below that port is
   translated, including hot-plugged devices and VFs. ACS on every port
   gives each function its own IOMMU group, so the guest can pass it to VFIO.
-- **Hot-plug.** `vmm-remote` plugs a device or a whole subtree into a slot,
+- **Hot-plug.** `omega-remote` plugs a device or a whole subtree into a slot,
   and unplugs it, while the guest runs:
 
 ```sh
-vmm-remote --api-socket /tmp/vmm.sock ports
-vmm-remote --api-socket /tmp/vmm.sock plug rp1 --vfio-user socket=/tmp/hot.sock
-vmm-remote --api-socket /tmp/vmm.sock unplug rp1
-vmm-remote --api-socket /tmp/vmm.sock info > vm.json    # omega-vmm --config vm.json
+omega-remote --api-socket /tmp/vmm.sock ports
+omega-remote --api-socket /tmp/vmm.sock plug rp1 --vfio-user socket=/tmp/hot.sock
+omega-remote --api-socket /tmp/vmm.sock unplug rp1
+omega-remote --api-socket /tmp/vmm.sock info > vm.json    # omega-vmm --config vm.json
 ```
 
 The API is REST over a Unix socket. [`vmm/vmm/src/api.rs`](vmm/vmm/src/api.rs)
