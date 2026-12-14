@@ -24,6 +24,7 @@ IDENTITY = {
 CAPS = 0x90
 CAPS_DWS = (0x100 - CAPS) // 4
 VIRTIO_PCI_CAP_NOTIFY_CFG = 2
+VIRTIO_PCI_CAP_PCI_CFG = 5
 
 
 def hex_value(value: int, bits: int) -> str:
@@ -65,27 +66,43 @@ def identity(top: AddrmapNode) -> dict[str, int]:
     return ident
 
 
-def caps(top: AddrmapNode) -> list[int]:
-    """A virtio_pci_cap for each node with virtio_pci_cap set, linked in order, as
-    config DWs from CAPS. A notify structure that is an array of doorbells has
-    their stride as its multiplier."""
+def caps(top: AddrmapNode) -> tuple[list[int], int]:
+    """A virtio_pci_cap for each node with virtio_pci_cap set, linked in order, then
+    a virtio_pci_cfg_cap, as config DWs from CAPS; and the config DW of the
+    virtio_pci_cfg_cap, 0 if none. A notify structure that is an array of
+    doorbells has their stride as its multiplier."""
     nodes = [
         n
         for n in top.descendants()
         if isinstance(n, AddressableNode) and n.get_property("virtio_pci_cap", default=None)
     ]
+    structures = [
+        (
+            n.get_property("virtio_pci_cap"),
+            n.absolute_address,
+            n.total_size,
+            n.array_stride if n.is_array else 0,
+        )
+        for n in nodes
+    ]
+    if structures:
+        structures.append((VIRTIO_PCI_CAP_PCI_CFG, 0, 0, 0))
     blob = bytearray()
-    for i, node in enumerate(nodes):
-        cfg_type = node.get_property("virtio_pci_cap")
-        multiplier = node.array_stride if node.is_array else 0
-        tail = struct.pack("<I", multiplier) if cfg_type == VIRTIO_PCI_CAP_NOTIFY_CFG else b""
+    window = 0
+    for i, (cfg_type, offset, size, multiplier) in enumerate(structures):
+        tail = b""
+        if cfg_type == VIRTIO_PCI_CAP_NOTIFY_CFG:
+            tail = struct.pack("<I", multiplier)
+        if cfg_type == VIRTIO_PCI_CAP_PCI_CFG:
+            tail = bytes(4)  # pci_cfg_data
+            window = (CAPS + len(blob)) // 4
         length = 16 + len(tail)
-        nxt = CAPS + len(blob) + length if i + 1 < len(nodes) else 0
+        nxt = CAPS + len(blob) + length if i + 1 < len(structures) else 0
         head = (0x09, nxt, length, cfg_type, 0, 0)  # vendor-specific, BAR0
-        blob += struct.pack("<6B2xII", *head, node.absolute_address, node.total_size) + tail
+        blob += struct.pack("<6B2xII", *head, offset, size) + tail
     if len(blob) > 4 * CAPS_DWS:
         sys.exit(f"{top.inst_name}: capabilities take {len(blob)} bytes, more than {4 * CAPS_DWS}")
-    return [int.from_bytes(blob[i : i + 4], "little") for i in range(0, len(blob), 4)]
+    return [int.from_bytes(blob[i : i + 4], "little") for i in range(0, len(blob), 4)], window
 
 
 def doc(node: Node) -> str:
@@ -164,7 +181,7 @@ def rust(top: AddrmapNode, ident: dict[str, int], dws: list[int], header: str) -
     return "".join(out)
 
 
-def sv(chip: str, ident: dict[str, int], dws: list[int], header: str) -> str:
+def sv(chip: str, ident: dict[str, int], dws: list[int], window: int, header: str) -> str:
     caps = "'0"
     if dws:
         entries = "".join(f"        {i}: 32'h{dw:08x},\n" for i, dw in enumerate(dws))
@@ -179,6 +196,7 @@ def sv(chip: str, ident: dict[str, int], dws: list[int], header: str) -> str:
         f"bar0_size_log2:   6'd{ident['bar0_size'].bit_length() - 1}",
         f"msix_vectors:     6'd{ident['msix_vectors']}",
         f"msix_offset:      32'h{ident['msix_offset']:08x}",
+        f"window_dw:        6'h{window:02x}",
         f"caps:             {caps}",
     ]
     body = ",\n".join(f"      {f}" for f in fields)
@@ -217,13 +235,13 @@ def main() -> None:
     top = rdlc.elaborate().top
     chip = args.rdl.stem
     ident = identity(top)
-    dws = caps(top)
+    dws, window = caps(top)
     header = f"Generated from {args.rdl} by tools/rdlgen.py. Do not edit; run `make regs`."
 
     if args.rust:
         args.rust.write_text(rust(top, ident, dws, header))
     if args.sv:
-        args.sv.write_text(sv(chip, ident, dws, header))
+        args.sv.write_text(sv(chip, ident, dws, window, header))
     if args.c:
         args.c.write_text(c(chip, ident, header))
 

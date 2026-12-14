@@ -2,6 +2,9 @@
 // at a time. Other non-posted requests get UR; other posted TLPs, and any
 // with a prefix, are dropped.
 //
+// A config access to the pci_cfg_data of a virtio_pci_cfg_cap (CFG.window_dw)
+// is also one to BAR0, where the capability points, memory enabled or not.
+//
 // BAR0 accesses below 2**APP_W, outside the MSI-X page, go to the app on
 // app_*, a PeakRDL regblock passthrough interface: app_req pulses once and the
 // request holds until app_rd_ack or app_wr_ack, in that cycle or later; no
@@ -119,7 +122,12 @@ module pcie_ep
   logic [31:0] bar0;
   /* verilator lint_on UNUSEDSIGNAL */
   logic        is_mem, is_cfg0, is_msg, is_cpl, posted, well_formed, bar0_hit, do_cfg, do_mem;
-  logic        msix_hit, app_hit, do_app;
+  logic        msix_hit, app_hit, do_app, win, do_bar;
+  logic [31:0] win_addr, win_data, win_ldata, win_mask;
+  logic [3:0]  win_be;
+  logic [4:0]  win_shift;
+  logic [31:0] bar_addr, bar_wdata, bar_rdata;
+  logic [3:0]  bar_be;
 
   assign is_mem      = (tlp_type == TYPE_MEM);
   assign is_cfg0     = (tlp_type == TYPE_CFG0) && !hdr_4dw;
@@ -133,17 +141,25 @@ module pcie_ep
                        addr_lo[31:BAR0_W] == bar0[31:BAR0_W];
   assign do_cfg      = well_formed && is_cfg0 && cfg_fn == 3'd0;
   assign do_mem      = well_formed && is_mem && bar0_hit;
+  assign win         = do_cfg && CFG.window_dw != '0 &&
+                       cfg_dw == 10'(CFG.window_dw) + 10'd4 && win_be != 4'b0 &&
+                       win_addr[31:BAR0_W] == '0;
+  assign do_bar      = do_mem || win;
+  assign win_shift   = {win_addr[1:0], 3'b000};
+  assign bar_addr    = win ? win_addr : addr_lo;
+  assign bar_be      = win ? win_be : first_be;
+  assign bar_wdata   = win ? wr_merge(win_data, payload, first_be, '1) << win_shift : payload;
   assign msix_hit    = CFG.msix_vectors != 6'd0 &&
-                       ((addr_lo ^ CFG.msix_offset) & MSIX_PAGE) == '0;
-  assign do_app      = do_mem && !msix_hit && app_hit;
+                       ((bar_addr ^ CFG.msix_offset) & MSIX_PAGE) == '0;
+  assign do_app      = do_bar && !msix_hit && app_hit;
 
   if (APP_W < BAR0_W) begin : g_app_decode
-    assign app_hit = addr_lo[BAR0_W-1:APP_W] == '0;
+    assign app_hit = bar_addr[BAR0_W-1:APP_W] == '0;
   end else begin : g_app_all
     assign app_hit = 1'b1;
   end
 
-  logic        exec;
+  logic        exec, done;
   logic [31:0] cfg_rdata;
 
   assign exec = (state_q == S_EXEC);
@@ -162,7 +178,12 @@ module pcie_ep
       .bus_master(bus_master),
       .bar0      (bar0),
       .msix_en   (msix_en),
-      .msix_mask (msix_mask)
+      .msix_mask (msix_mask),
+      .win_addr  (win_addr),
+      .win_be    (win_be),
+      .win_data  (win_data),
+      .win_load  (win && !has_data && done),
+      .win_ldata (win_ldata)
   );
 
   logic [31:0] msix_rdata;
@@ -177,10 +198,10 @@ module pcie_ep
       .rst_n    (rst_n),
       .en       (msix_en),
       .fn_mask  (msix_mask),
-      .acc_we   (exec && do_mem && msix_hit && has_data),
-      .acc_dw   (addr_lo[11:2]),
-      .acc_be   (first_be),
-      .acc_wdata(payload),
+      .acc_we   (exec && do_bar && msix_hit && has_data),
+      .acc_dw   (bar_addr[11:2]),
+      .acc_be   (bar_be),
+      .acc_wdata(bar_wdata),
       .acc_rdata(msix_rdata),
       .req      (msix_req),
       .vector   (msix_vector),
@@ -194,13 +215,12 @@ module pcie_ep
 
   assign app_req       = exec && do_app;
   assign app_req_is_wr = has_data;
-  assign app_addr      = {addr_lo[APP_W-1:2], 2'b00};
-  assign app_wr_data   = payload;
-  assign app_wr_biten  = be_to_mask(first_be);
+  assign app_addr      = {bar_addr[APP_W-1:2], 2'b00};
+  assign app_wr_data   = bar_wdata;
+  assign app_wr_biten  = be_to_mask(bar_be);
   assign app_ack       = app_rd_ack || app_wr_ack;
   assign app_err       = app_rd_err || app_wr_err;
 
-  logic done;
   assign done = (exec && !do_app) || ((exec || state_q == S_APP) && do_app && app_ack);
 
   logic [7:0]  my_bus_q;
@@ -216,7 +236,11 @@ module pcie_ep
   assign cpl_with_data  = cpl_status == CPL_SC && !has_data;
   assign cpl_byte_count = is_mem ? be_byte_count(first_be) : 12'd4;
   assign cpl_lower_addr = is_mem ? {addr_lo[6:2], be_first_byte(first_be)} : 7'd0;
-  assign cpl_data       = do_cfg ? cfg_rdata : do_app ? app_rd_data : msix_hit ? msix_rdata : '0;
+  assign bar_rdata      = do_app ? app_rd_data : msix_hit ? msix_rdata : '0;
+  assign win_mask       = be_to_mask(win_be) >> win_shift;
+  assign win_ldata      = (win_data & ~win_mask) | (bar_rdata >> win_shift & win_mask);
+  assign cpl_data       = win && !has_data ? win_ldata :
+                          do_cfg ? cfg_rdata : bar_rdata;
 
   // App read completions: tag 0, to my_id. The last one's Byte Count equals
   // its length.

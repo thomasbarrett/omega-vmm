@@ -17,6 +17,7 @@ package pcie_ep_pkg;
     logic [5:0]  bar0_size_log2;
     logic [5:0]  msix_vectors;   // 0: no MSI-X capability
     logic [31:0] msix_offset;    // BAR0 offset of the 4 KiB MSI-X page
+    logic [5:0]  window_dw;      // config DW of a virtio_pci_cfg_cap among caps; 0: none
     logic [CAPS_DWS-1:0][31:0] caps;  // caps[0] == 0: none
   } ep_cfg_t;
 

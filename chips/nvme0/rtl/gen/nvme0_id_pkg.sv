@@ -10,6 +10,7 @@ package nvme0_id_pkg;
       bar0_size_log2:   6'd14,
       msix_vectors:     6'd4,
       msix_offset:      32'h00002000,
+      window_dw:        6'h00,
       caps:             '0
   };
 endpackage

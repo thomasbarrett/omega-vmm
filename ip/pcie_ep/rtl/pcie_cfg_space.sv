@@ -1,3 +1,8 @@
+// Type 0 configuration space. A virtio_pci_cfg_cap at CFG.window_dw is a
+// window into BAR0 (virtio 1.4, 4.1.4.9): win_be holds the lanes of the DW at
+// win_addr its bar, offset and length select, none unless they make a 1, 2 or
+// 4-byte access to BAR0 within one DW; pcie_ep makes the access when
+// pci_cfg_data is read or written, and win_load stores what it read.
 module pcie_cfg_space
   import pcie_ep_pkg::*;
 #(
@@ -15,7 +20,13 @@ module pcie_cfg_space
     output logic        bus_master,
     output logic [31:0] bar0,
     output logic        msix_en,
-    output logic        msix_mask
+    output logic        msix_mask,
+
+    output logic [31:0] win_addr,
+    output logic [3:0]  win_be,
+    output logic [31:0] win_data,
+    input  logic        win_load,
+    input  logic [31:0] win_ldata
 );
 
   localparam logic [31:0] COMMAND_RW   = 32'h0000_0546;  // mem, bus master, parity, SERR#, INTx disable
@@ -27,6 +38,11 @@ module pcie_cfg_space
   localparam bit HAS_MSIX = CFG.msix_vectors != 6'd0;
   localparam bit HAS_CAPS = CFG.caps[0] != '0;
   localparam logic [7:0] CAPS_NEXT = HAS_CAPS ? 8'(CAPS_DW * 4) : 8'h00;
+  localparam bit HAS_WIN = CFG.window_dw != '0;
+  localparam logic [9:0] R_WIN_BAR  = 10'(CFG.window_dw) + 10'd1;
+  localparam logic [9:0] R_WIN_OFF  = 10'(CFG.window_dw) + 10'd2;
+  localparam logic [9:0] R_WIN_LEN  = 10'(CFG.window_dw) + 10'd3;
+  localparam logic [9:0] R_WIN_DATA = 10'(CFG.window_dw) + 10'd4;
 
   localparam logic [9:0] R_ID = 10'd0, R_CMD = 10'd1, R_CLASS = 10'd2, R_HDR = 10'd3,
                          R_BAR0 = 10'd4, R_SUBSYS = 10'd11, R_CAPPTR = 10'd13, R_INT = 10'd15;
@@ -47,6 +63,8 @@ module pcie_cfg_space
   logic [31:0] command_q, bar0_q;
   logic [31:0] devctl_q, linkctl_q, msixctl_q;
   logic [7:0]  cacheline_q, intline_q;
+  logic [7:0]  win_bar_q;
+  logic [31:0] win_off_q, win_len_q, win_data_q;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -71,6 +89,35 @@ module pcie_cfg_space
     end
   end
 
+  always_ff @(posedge clk) begin
+    if (!rst_n || !HAS_WIN) begin
+      win_bar_q  <= '0;
+      win_off_q  <= '0;
+      win_len_q  <= '0;
+      win_data_q <= '0;
+    end else if (win_load) begin
+      win_data_q <= win_ldata;
+    end else if (we) begin
+      if (addr == R_WIN_BAR && be[0]) win_bar_q <= wdata[7:0];
+      if (addr == R_WIN_OFF)  win_off_q  <= wr_merge(win_off_q, wdata, be, '1);
+      if (addr == R_WIN_LEN)  win_len_q  <= wr_merge(win_len_q, wdata, be, '1);
+      if (addr == R_WIN_DATA) win_data_q <= wr_merge(win_data_q, wdata, be, '1);
+    end
+  end
+
+  always_comb begin
+    case (win_len_q)
+      32'd1:   win_be = 4'b0001 << win_off_q[1:0];
+      32'd2:   win_be = win_off_q[0] ? 4'b0000 : 4'b0011 << win_off_q[1:0];
+      32'd4:   win_be = win_off_q[1:0] != 2'd0 ? 4'b0000 : 4'b1111;
+      default: win_be = 4'b0000;
+    endcase
+    if (win_bar_q != 8'd0) win_be = 4'b0000;
+  end
+
+  assign win_addr = win_off_q;
+  assign win_data = win_data_q;
+
   always_comb begin
     case (addr)
       R_ID:       rdata = {CFG.device_id, CFG.vendor_id};
@@ -93,6 +140,15 @@ module pcie_cfg_space
       R_MSIX_PBA: rdata = HAS_MSIX ? CFG.msix_offset + 32'(MSIX_PBA) : '0;
       default:    rdata = caps_dw < 10'(CAPS_DWS) ? CFG.caps[caps_dw[$clog2(CAPS_DWS)-1:0]] : '0;
     endcase
+    if (HAS_WIN) begin
+      case (addr)
+        R_WIN_BAR:  rdata = rdata | {24'h0, win_bar_q};
+        R_WIN_OFF:  rdata = win_off_q;
+        R_WIN_LEN:  rdata = win_len_q;
+        R_WIN_DATA: rdata = win_data_q;
+        default: ;
+      endcase
+    end
   end
 
   assign mem_en     = command_q[1];

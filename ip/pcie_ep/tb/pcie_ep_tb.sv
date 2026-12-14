@@ -12,6 +12,7 @@ module pcie_ep_tb
         bar0_size_log2:   6'd16,
         msix_vectors:     6'd4,
         msix_offset:      32'h0000_e000,
+        window_dw:        '0,
         caps:             '{0: 32'h0008_9809, 1: 32'h0001_e000, 2: 32'h0008_0009,
                             3: 32'hdead_beef, default: '0}
     }
