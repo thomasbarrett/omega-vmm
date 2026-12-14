@@ -11,6 +11,8 @@ package virtio_net0_id_pkg;
       msix_vectors:     6'd3,
       msix_offset:      32'h00001000,
       window_dw:        6'h35,
+      total_vfs:        3'd0,
+      vf_device_id:     16'h1041,
       caps:             '{
         0: 32'h0110a009,
         1: 32'h00000000,

@@ -18,6 +18,8 @@ IDENTITY = {
     "bar0_size": 32,
     "msix_vectors": 6,
     "msix_offset": 32,
+    "total_vfs": 3,
+    "vf_device_id": 16,
 }
 
 # Chip capabilities fill config space from CAPS to the end of its first 256 bytes.
@@ -40,6 +42,8 @@ def identity(top: AddrmapNode) -> dict[str, int]:
     ident = {}
     for name, width in IDENTITY.items():
         value = top.get_property(f"pci_{name}", default=None)
+        if value is None:
+            value = {"total_vfs": 0, "vf_device_id": ident.get("device_id")}.get(name)
         if not isinstance(value, int):
             sys.exit(f"{top.inst_name}: pci_{name} is not set")
         if value >= 1 << width:
@@ -197,6 +201,8 @@ def sv(chip: str, ident: dict[str, int], dws: list[int], window: int, header: st
         f"msix_vectors:     6'd{ident['msix_vectors']}",
         f"msix_offset:      32'h{ident['msix_offset']:08x}",
         f"window_dw:        6'h{window:02x}",
+        f"total_vfs:        3'd{ident['total_vfs']}",
+        f"vf_device_id:     16'h{ident['vf_device_id']:04x}",
         f"caps:             {caps}",
     ]
     body = ",\n".join(f"      {f}" for f in fields)
@@ -236,6 +242,8 @@ def main() -> None:
     chip = args.rdl.stem
     ident = identity(top)
     dws, window = caps(top)
+    if ident["total_vfs"] and window:
+        sys.exit(f"{top.inst_name}: a virtio_pci_cfg_cap with VFs is not supported")
     header = f"Generated from {args.rdl} by tools/rdlgen.py. Do not edit; run `make regs`."
 
     if args.rust:

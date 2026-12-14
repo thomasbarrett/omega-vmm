@@ -40,6 +40,9 @@ module accel0_top (
       .tx_data      (tx_data),
       .tx_ready     (tx_ready),
       .app_req      (app_req),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .app_fn       (),
+      /* verilator lint_on PINCONNECTEMPTY */
       .app_req_is_wr(app_req_is_wr),
       .app_addr     (app_addr),
       .app_wr_data  (app_wr_data),
@@ -52,6 +55,7 @@ module accel0_top (
       /* verilator lint_off PINCONNECTEMPTY */
       .rq_valid     (1'b0),
       .rq_ready     (),
+      .rq_fn        ('0),
       .rq_we        (1'b0),
       .rq_addr      ('0),
       .rq_len       ('0),
@@ -66,7 +70,11 @@ module accel0_top (
       .rd_data      (),
       /* verilator lint_on PINCONNECTEMPTY */
       .msix_req     (1'b0),
+      .msix_fn      ('0),
       .msix_vector  ('0),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .fn_active    (),
+      /* verilator lint_on PINCONNECTEMPTY */
       .app_clkreq   (1'b0),
       .clkreq       (clkreq)
   );

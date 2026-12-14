@@ -1,22 +1,25 @@
-// The function's own memory requests: MRd and MWr for the app, and MSI-X
-// messages, which go first.
+// The functions' own memory requests: MRd and MWr for the app, and MSI-X
+// messages, which go first. Each carries the Requester ID of the function
+// that makes it, rq_fn or msg_fn on bus.
 //
 // An app request is 1 to 32 DWs from DW address rq_addr, within one 4 KiB
 // page; write data follows on wd_* once rq_* is taken. A write's
 // rq_first_be and rq_last_be enable bytes of its first and last DW (the
 // latter unused for one DW); reads are of whole DWs. One read is
-// outstanding at a time, with tag 0. Without Bus Master Enable nothing is
-// sent: writes and messages are dropped, and a read ends at once in rd_abort.
+// outstanding at a time, with tag 0, from function rd_fn. Without the
+// function's Bus Master Enable nothing is sent: writes and messages are
+// dropped, and a read ends at once in rd_abort.
 module pcie_rq
   import pcie_ep_pkg::*;
 (
     input  logic        clk,
     input  logic        rst_n,
-    input  logic [15:0] requester_id,
-    input  logic        bus_master,
+    input  logic [7:0]         bus,
+    input  logic [MAX_FNS-1:0] bus_master,
 
     input  logic        rq_valid,
     output logic        rq_ready,
+    input  fn_t         rq_fn,
     input  logic        rq_we,
     input  logic [63:2] rq_addr,
     input  logic [5:0]  rq_len,
@@ -29,10 +32,12 @@ module pcie_rq
 
     input  logic        msg_valid,
     output logic        msg_ready,
+    input  fn_t         msg_fn,
     input  logic [63:2] msg_addr,
     input  logic [31:0] msg_data,
 
     output logic        rd_pending,
+    output fn_t         rd_fn,
     input  logic        rd_done,
     output logic        rd_abort,
 
@@ -55,7 +60,9 @@ module pcie_rq
   logic [31:0] msg_data_q;
   logic        rd_pending_q, rd_abort_q;
 
+  fn_t         fn_q;
   logic        take_msg, take_rq, we, is64;
+  fn_t         fn;
   logic [63:2] addr;
   logic [5:0]  len;
   logic [3:0]  first_be, last_be;
@@ -65,6 +72,7 @@ module pcie_rq
   assign take_msg  = msg_valid && msg_ready;
   assign take_rq   = rq_valid && rq_ready;
   assign we        = take_msg || rq_we;
+  assign fn        = take_msg ? msg_fn : rq_fn;
   assign addr      = take_msg ? msg_addr : rq_addr;
   assign len       = take_msg ? 6'd1 : rq_len;
   assign is64      = addr[63:32] != '0;
@@ -98,6 +106,7 @@ module pcie_rq
   end
 
   assign rd_pending = rd_pending_q;
+  assign rd_fn      = fn_q;
   assign rd_abort   = rd_abort_q;
   assign busy       = state_q != Q_IDLE || rd_pending_q || rd_abort_q;
 
@@ -112,9 +121,9 @@ module pcie_rq
 
       case (state_q)
         Q_IDLE: begin
-          if ((take_msg || take_rq) && bus_master) begin
+          if ((take_msg || take_rq) && bus_master[fn]) begin
             hdr_q[0]   <= {1'b0, we, is64, TYPE_MEM, 14'h0, 4'h0, len};
-            hdr_q[1]   <= {requester_id, 8'h00, last_be, first_be};
+            hdr_q[1]   <= {bus, 5'h0, fn, 8'h00, last_be, first_be};
             hdr_q[2]   <= is64 ? addr[63:32] : {addr[31:2], 2'b00};
             hdr_q[3]   <= {addr[31:2], 2'b00};
             hdr_last_q <= is64 ? 2'd3 : 2'd2;
@@ -122,7 +131,10 @@ module pcie_rq
             idx_q      <= '0;
             msg_q      <= take_msg;
             msg_data_q <= msg_data;
-            if (!we) rd_pending_q <= 1'b1;
+            if (!we) begin
+              rd_pending_q <= 1'b1;
+              fn_q         <= fn;
+            end
             state_q    <= Q_HDR;
           end else if (take_rq) begin
             if (rq_we) begin

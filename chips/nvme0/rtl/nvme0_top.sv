@@ -50,6 +50,9 @@ module nvme0_top
       .tx_data      (tx_data),
       .tx_ready     (tx_ready),
       .app_req      (app_req),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .app_fn       (),
+      /* verilator lint_on PINCONNECTEMPTY */
       .app_req_is_wr(app_req_is_wr),
       .app_addr     (app_addr),
       .app_wr_data  (app_wr_data),
@@ -61,6 +64,7 @@ module nvme0_top
       .app_wr_err   (app_wr_err),
       .rq_valid     (rq_valid),
       .rq_ready     (rq_ready),
+      .rq_fn        ('0),
       .rq_we        (rq_we),
       .rq_addr      (rq_addr),
       .rq_len       (rq_len),
@@ -74,7 +78,11 @@ module nvme0_top
       .rd_err       (rd_err),
       .rd_data      (rd_data),
       .msix_req     (msix_req),
+      .msix_fn      ('0),
       .msix_vector  (msix_vector),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .fn_active    (),
+      /* verilator lint_on PINCONNECTEMPTY */
       .app_clkreq   (busy),
       .clkreq       (clkreq)
   );

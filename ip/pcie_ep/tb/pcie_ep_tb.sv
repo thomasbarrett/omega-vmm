@@ -13,6 +13,8 @@ module pcie_ep_tb
         msix_vectors:     6'd4,
         msix_offset:      32'h0000_e000,
         window_dw:        '0,
+        total_vfs:        3'd2,
+        vf_device_id:     16'h0e91,
         caps:             '{0: 32'h0008_9809, 1: 32'h0001_e000, 2: 32'h0008_0009,
                             3: 32'hdead_beef, default: '0}
     }
@@ -33,6 +35,7 @@ module pcie_ep_tb
     input  logic        tx_ready,
 
     output logic                          app_req,
+    output fn_t                           app_fn,
     output logic                          app_req_is_wr,
     output logic [CFG.bar0_size_log2-1:0] app_addr,
     output logic [31:0]                   app_wr_data,
@@ -45,6 +48,7 @@ module pcie_ep_tb
 
     input  logic        rq_valid,
     output logic        rq_ready,
+    input  fn_t         rq_fn,
     input  logic        rq_we,
     input  logic [63:2] rq_addr,
     input  logic [5:0]  rq_len,
@@ -59,7 +63,10 @@ module pcie_ep_tb
     output logic [31:0] rd_data,
 
     input  logic        msix_req,
+    input  fn_t         msix_fn,
     input  logic [4:0]  msix_vector,
+
+    output logic [MAX_FNS-1:0] fn_active,
 
     input  logic        app_clkreq,
     output logic        clkreq

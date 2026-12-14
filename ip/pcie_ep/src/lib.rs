@@ -12,6 +12,9 @@ verilate::include_model!(pcie_ep_tb);
 pub const PCIE_CAP: u16 = 0x40;
 pub const MSIX_CAP: u16 = 0x80;
 pub const CAPS: u16 = 0x90;
+/// With VFs: ARI in every function, SR-IOV in the PF.
+pub const ARI_CAP: u16 = 0x100;
+pub const SRIOV_CAP: u16 = 0x110;
 /// The Pending Bit Array, past the MSI-X table in the same page.
 pub const MSIX_PBA_OFFSET: u64 = 0x800;
 
@@ -25,11 +28,14 @@ pub const IDENTITY: Identity = Identity {
     bar0_size: 1 << 16,
     msix_vectors: 4,
     msix_offset: 0xe000,
+    total_vfs: 2,
+    vf_device_id: 0x0e91,
     caps: &[0x0008_9809, 0x0001_e000, 0x0008_0009, 0xdead_beef],
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppReq {
+    pub func: u8,
     pub write: bool,
     pub addr: u16,
     /// 0 for a read, as is `biten`.
@@ -41,6 +47,7 @@ impl AppReq {
     const fn sample(m: &PcieEpTb) -> Self {
         let write = m.app_req_is_wr;
         Self {
+            func: m.app_fn,
             write,
             addr: m.app_addr,
             data: if write { m.app_wr_data } else { 0 },
@@ -77,6 +84,10 @@ pub struct App {
     read: Vec<u32>,
     /// Vectors to request, one a cycle.
     pub msix: VecDeque<u8>,
+    /// The function that makes DMA requests and sends `msix`.
+    pub func: u8,
+    /// `fn_active` as last sampled.
+    pub active: u8,
 }
 
 impl Default for App {
@@ -92,6 +103,8 @@ impl Default for App {
             reads: Vec::new(),
             read: Vec::new(),
             msix: VecDeque::new(),
+            func: 0,
+            active: 0,
         }
     }
 }
@@ -138,6 +151,8 @@ impl Chip for Ep {
             Some(Dma::Write { addr, data, be }) => (addr >> 2, data.len() as u8, *be),
             None => (0, 0, [0; 2]),
         };
+        m.rq_fn = app.func;
+        m.msix_fn = app.func;
         m.wd_valid = !app.wdata.is_empty();
         m.wd_data = app.wdata.front().copied().unwrap_or(0);
         let vector = app.msix.pop_front();
@@ -146,6 +161,7 @@ impl Chip for Ep {
         m.app_clkreq = !app.wdata.is_empty() || !app.msix.is_empty();
         m.eval();
 
+        app.active = m.fn_active;
         if let Some((req, _)) = app.pending {
             assert!(!m.app_req, "app_req with a request outstanding");
             assert_eq!(AppReq::sample(m), req, "app_* changed before app_ack");

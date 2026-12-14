@@ -11,6 +11,8 @@ package accel0_id_pkg;
       msix_vectors:     6'd0,
       msix_offset:      32'h00000000,
       window_dw:        6'h00,
+      total_vfs:        3'd0,
+      vf_device_id:     16'hbeef,
       caps:             '0
   };
 endpackage

@@ -2,6 +2,11 @@
 // at a time. Other non-posted requests get UR; other posted TLPs, and any
 // with a prefix, are dropped.
 //
+// With CFG.total_vfs, the PF has SR-IOV: VF n is function n, with its BAR0
+// at VF BAR0 + n - 1 times BAR0's size. app_fn says whose BAR0 an app access
+// is to, rq_fn and msix_fn whose request or vector, and fn_active which
+// functions the app should hold out of reset.
+//
 // A config access to the pci_cfg_data of a virtio_pci_cfg_cap (CFG.window_dw)
 // is also one to BAR0, where the capability points, memory enabled or not.
 //
@@ -38,6 +43,7 @@ module pcie_ep
     input  logic        tx_ready,
 
     output logic             app_req,
+    output fn_t              app_fn,
     output logic             app_req_is_wr,
     output logic [APP_W-1:0] app_addr,
     output logic [31:0]      app_wr_data,
@@ -50,6 +56,7 @@ module pcie_ep
 
     input  logic        rq_valid,
     output logic        rq_ready,
+    input  fn_t         rq_fn,
     input  logic        rq_we,
     input  logic [63:2] rq_addr,
     input  logic [5:0]  rq_len,
@@ -64,7 +71,10 @@ module pcie_ep
     output logic [31:0] rd_data,
 
     input  logic        msix_req,
+    input  fn_t         msix_fn,
     input  logic [4:0]  msix_vector,
+
+    output logic [MAX_FNS-1:0] fn_active,
 
     input  logic        app_clkreq,
     output logic        clkreq
@@ -95,8 +105,7 @@ module pcie_ep
   logic [31:0] addr_lo, addr_hi, payload;
   /* verilator lint_on UNUSEDSIGNAL */
   logic [7:0]  cfg_bus;
-  logic [4:0]  cfg_dev;
-  logic [2:0]  cfg_fn;
+  logic [7:0]  cfg_fn;  // ARI: the device number is part of it
   logic [9:0]  cfg_dw;
 
   assign fmt          = rx_buf_q[0][31:29];
@@ -113,14 +122,18 @@ module pcie_ep
   assign addr_lo      = hdr_4dw ? rx_buf_q[3] : rx_buf_q[2];
   assign payload      = bswap32(hdr_4dw ? rx_buf_q[4] : rx_buf_q[3]);
   assign cfg_bus      = rx_buf_q[2][31:24];
-  assign cfg_dev      = rx_buf_q[2][23:19];
-  assign cfg_fn       = rx_buf_q[2][18:16];
+  assign cfg_fn       = rx_buf_q[2][23:16];
   assign cfg_dw       = rx_buf_q[2][11:2];
 
-  logic        mem_en, bus_master, msix_en, msix_mask;
+  logic               mem_en, vf_mse;
+  logic [MAX_FNS-1:0] fn_present, bus_master;
   /* verilator lint_off UNUSEDSIGNAL */
-  logic [31:0] bar0;
+  logic [MAX_FNS-1:0] msix_en, msix_mask;  // of functions past NF
+  logic [31:0]        bar0, vf_bar0;
+  logic [32:0]        vf_off;
   /* verilator lint_on UNUSEDSIGNAL */
+  fn_t                num_vfs, vf, fn;
+  logic               cfg_fn_ok, vf_hit;
   logic        is_mem, is_cfg0, is_msg, is_cpl, posted, well_formed, bar0_hit, do_cfg, do_mem;
   logic        msix_hit, app_hit, do_app, win, do_bar;
   logic [31:0] win_addr, win_data, win_ldata, win_mask;
@@ -139,8 +152,15 @@ module pcie_ep
                        rx_beats_q == (hdr_4dw ? 3'd4 : 3'd3) + {2'b0, has_data};
   assign bar0_hit    = mem_en && addr_hi == 32'h0 &&
                        addr_lo[31:BAR0_W] == bar0[31:BAR0_W];
-  assign do_cfg      = well_formed && is_cfg0 && cfg_fn == 3'd0;
-  assign do_mem      = well_formed && is_mem && bar0_hit;
+  // VF BARs are aligned to their size, so a VF's index is the offset's top.
+  assign vf_off      = {1'b0, addr_lo} - {1'b0, vf_bar0};
+  assign vf          = fn_t'(vf_off[31:BAR0_W]);
+  assign vf_hit      = vf_mse && addr_hi == 32'h0 && !vf_off[32] &&
+                       vf_off[31:BAR0_W] < (32 - BAR0_W)'(num_vfs);
+  assign cfg_fn_ok   = cfg_fn < 8'(MAX_FNS) && fn_present[cfg_fn[2:0]];
+  assign do_cfg      = well_formed && is_cfg0 && cfg_fn_ok;
+  assign do_mem      = well_formed && is_mem && (bar0_hit || vf_hit);
+  assign fn          = is_cfg0 ? cfg_fn[2:0] : bar0_hit ? '0 : vf + fn_t'(1);
   assign win         = do_cfg && CFG.window_dw != '0 &&
                        cfg_dw == 10'(CFG.window_dw) + 10'd4 && win_be != 4'b0 &&
                        win_addr[31:BAR0_W] == '0;
@@ -169,16 +189,22 @@ module pcie_ep
   ) u_cfg (
       .clk       (clk),
       .rst_n     (rst_n),
+      .fn        (fn),
       .addr      (cfg_dw),
       .we        (exec && do_cfg && has_data),
       .be        (first_be),
       .wdata     (payload),
       .rdata     (cfg_rdata),
       .mem_en    (mem_en),
-      .bus_master(bus_master),
       .bar0      (bar0),
+      .fn_present(fn_present),
+      .fn_active (fn_active),
+      .bus_master(bus_master),
       .msix_en   (msix_en),
       .msix_mask (msix_mask),
+      .vf_mse    (vf_mse),
+      .vf_bar0   (vf_bar0),
+      .num_vfs   (num_vfs),
       .win_addr  (win_addr),
       .win_be    (win_be),
       .win_data  (win_data),
@@ -186,34 +212,62 @@ module pcie_ep
       .win_ldata (win_ldata)
   );
 
+  // Each function's MSI-X table; the lowest function with a message sends.
+  localparam int NF = 1 + int'(CFG.total_vfs);
+
   logic [31:0] msix_rdata;
+  logic [31:0] fn_msix_rdata[NF];
+  logic [NF-1:0] fn_msg_valid;
+  logic [63:2] fn_msg_addr[NF];
+  logic [31:0] fn_msg_data[NF];
   logic        msg_valid, msg_ready;
+  fn_t         msg_fn;
   logic [63:2] msg_addr;
   logic [31:0] msg_data;
 
-  pcie_msix #(
-      .CFG(CFG)
-  ) u_msix (
-      .clk      (clk),
-      .rst_n    (rst_n),
-      .en       (msix_en),
-      .fn_mask  (msix_mask),
-      .acc_we   (exec && do_bar && msix_hit && has_data),
-      .acc_dw   (bar_addr[11:2]),
-      .acc_be   (bar_be),
-      .acc_wdata(bar_wdata),
-      .acc_rdata(msix_rdata),
-      .req      (msix_req),
-      .vector   (msix_vector),
-      .msg_valid(msg_valid),
-      .msg_ready(msg_ready),
-      .msg_addr (msg_addr),
-      .msg_data (msg_data)
-  );
+  for (genvar i = 0; i < NF; i++) begin : g_msix
+    pcie_msix #(
+        .CFG(CFG)
+    ) u_msix (
+        .clk      (clk),
+        .rst_n    (rst_n && fn_active[i]),
+        .en       (msix_en[i]),
+        .fn_mask  (msix_mask[i]),
+        .acc_we   (exec && do_bar && msix_hit && has_data && fn == fn_t'(i)),
+        .acc_dw   (bar_addr[11:2]),
+        .acc_be   (bar_be),
+        .acc_wdata(bar_wdata),
+        .acc_rdata(fn_msix_rdata[i]),
+        .req      (msix_req && msix_fn == fn_t'(i)),
+        .vector   (msix_vector),
+        .msg_valid(fn_msg_valid[i]),
+        .msg_ready(msg_ready && msg_fn == fn_t'(i)),
+        .msg_addr (fn_msg_addr[i]),
+        .msg_data (fn_msg_data[i])
+    );
+  end
+
+  always_comb begin
+    msix_rdata = '0;
+    msg_fn     = '0;
+    msg_addr   = '0;
+    msg_data   = '0;
+    for (int i = NF - 1; i >= 0; i--) begin
+      if (fn == fn_t'(i)) msix_rdata = fn_msix_rdata[i];
+      if (fn_msg_valid[i]) begin
+        msg_fn   = fn_t'(i);
+        msg_addr = fn_msg_addr[i];
+        msg_data = fn_msg_data[i];
+      end
+    end
+  end
+
+  assign msg_valid = |fn_msg_valid;
 
   logic app_ack, app_err;
 
   assign app_req       = exec && do_app;
+  assign app_fn        = fn;
   assign app_req_is_wr = has_data;
   assign app_addr      = {bar_addr[APP_W-1:2], 2'b00};
   assign app_wr_data   = bar_wdata;
@@ -224,7 +278,6 @@ module pcie_ep
   assign done = (exec && !do_app) || ((exec || state_q == S_APP) && do_app && app_ack);
 
   logic [7:0]  my_bus_q;
-  logic [4:0]  my_dev_q;
   logic [2:0]  cpl_status;
   logic        cpl_with_data;
   logic [11:0] cpl_byte_count;
@@ -242,17 +295,17 @@ module pcie_ep
   assign cpl_data       = win && !has_data ? win_ldata :
                           do_cfg ? cfg_rdata : bar_rdata;
 
-  // App read completions: tag 0, to my_id. The last one's Byte Count equals
-  // its length.
+  // App read completions: tag 0, to the function that asked. The last one's
+  // Byte Count equals its length.
   logic        rd_pending, rd_abort, rd_done;
   logic        cpl_for_us, cpl_ok;
-  logic [15:0] my_id;
+  fn_t         rd_fn;
   logic [11:0] cpl_bytes;
 
-  assign my_id      = {my_bus_q, my_dev_q, 3'd0};
   assign cpl_bytes  = rx_buf_q[1][11:0];
   assign cpl_for_us = is_cpl && !has_prefix && !hdr_4dw && rd_pending &&
-                      rx_buf_q[2][31:16] == my_id && rx_buf_q[2][15:8] == 8'h00;
+                      rx_buf_q[2][31:16] == {my_bus_q, 5'h0, rd_fn} &&
+                      rx_buf_q[2][15:8] == 8'h00;
   assign cpl_ok     = rx_buf_q[1][15:13] == CPL_SC;
 
   always_comb begin
@@ -282,10 +335,11 @@ module pcie_ep
   pcie_rq u_rq (
       .clk         (clk),
       .rst_n       (rst_n),
-      .requester_id(my_id),
+      .bus         (my_bus_q),
       .bus_master  (bus_master),
       .rq_valid    (rq_valid),
       .rq_ready    (rq_ready),
+      .rq_fn       (rq_fn),
       .rq_we       (rq_we),
       .rq_addr     (rq_addr),
       .rq_len      (rq_len),
@@ -296,9 +350,11 @@ module pcie_ep
       .wd_data     (wd_data),
       .msg_valid   (msg_valid),
       .msg_ready   (msg_ready),
+      .msg_fn      (msg_fn),
       .msg_addr    (msg_addr),
       .msg_data    (msg_data),
       .rd_pending  (rd_pending),
+      .rd_fn       (rd_fn),
       .rd_done     (rd_done),
       .rd_abort    (rd_abort),
       .tx_valid    (rq_tx_valid),
@@ -334,7 +390,6 @@ module pcie_ep
       tx_held_q     <= 1'b0;
       tx_rq_q       <= 1'b0;
       my_bus_q      <= '0;
-      my_dev_q      <= '0;
     end else begin
       if (tx_valid && tx_ready && tx_eop) begin
         tx_held_q <= 1'b0;
@@ -354,10 +409,7 @@ module pcie_ep
         end
 
         S_EXEC, S_APP: begin
-          if (exec && do_cfg && has_data) begin
-            my_bus_q <= cfg_bus;
-            my_dev_q <= cfg_dev;
-          end
+          if (exec && do_cfg && has_data) my_bus_q <= cfg_bus;
           if (!done) begin
             state_q <= S_APP;
           end else if (posted) begin
@@ -368,7 +420,7 @@ module pcie_ep
                             2'b0, 4'b0,
                             rx_buf_q[0][13:12],        // Attr
                             2'b0, cpl_with_data ? 10'd1 : 10'd0};
-            tx_buf_q[1] <= {my_bus_q, my_dev_q, 3'd0,  // Completer ID
+            tx_buf_q[1] <= {my_bus_q, 5'h0, fn,        // Completer ID
                             cpl_status, 1'b0, cpl_byte_count};
             tx_buf_q[2] <= {requester_id, tag, 1'b0, cpl_lower_addr};
             tx_buf_q[3] <= bswap32(cpl_data);

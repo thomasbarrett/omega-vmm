@@ -1,8 +1,16 @@
-// Type 0 configuration space. A virtio_pci_cfg_cap at CFG.window_dw is a
-// window into BAR0 (virtio 1.4, 4.1.4.9): win_be holds the lanes of the DW at
-// win_addr its bar, offset and length select, none unless they make a 1, 2 or
-// 4-byte access to BAR0 within one DW; pcie_ep makes the access when
-// pci_cfg_data is read or written, and win_load stores what it read.
+// Type 0 configuration space of the PF and its VFs; fn selects the function
+// addr and we reach, one that fn_present says is there.
+//
+// A VF has the PF's identity and capabilities, but its own Bus Master
+// Enable, MSI-X control and FLR; its memory decoding is the PF's VF MSE.
+// fn_active drops for a VF that is not enabled, and for the cycle after an
+// FLR, which resets it.
+//
+// A virtio_pci_cfg_cap at CFG.window_dw, in the PF only, is a window into
+// BAR0 (virtio 1.4, 4.1.4.9): win_be holds the lanes of the DW at win_addr
+// its bar, offset and length select, none unless they make a 1, 2 or 4-byte
+// access to BAR0 within one DW; pcie_ep makes the access when pci_cfg_data is
+// read or written, and win_load stores what it read.
 module pcie_cfg_space
   import pcie_ep_pkg::*;
 #(
@@ -10,17 +18,23 @@ module pcie_cfg_space
 ) (
     input  logic        clk,
     input  logic        rst_n,
+    input  fn_t         fn,
     input  logic [9:0]  addr,
     input  logic        we,
     input  logic [3:0]  be,
     input  logic [31:0] wdata,
     output logic [31:0] rdata,
 
-    output logic        mem_en,
-    output logic        bus_master,
-    output logic [31:0] bar0,
-    output logic        msix_en,
-    output logic        msix_mask,
+    output logic               mem_en,
+    output logic [31:0]        bar0,
+    output logic [MAX_FNS-1:0] fn_present,
+    output logic [MAX_FNS-1:0] fn_active,
+    output logic [MAX_FNS-1:0] bus_master,
+    output logic [MAX_FNS-1:0] msix_en,
+    output logic [MAX_FNS-1:0] msix_mask,
+    output logic               vf_mse,
+    output logic [31:0]        vf_bar0,
+    output fn_t                num_vfs,
 
     output logic [31:0] win_addr,
     output logic [3:0]  win_be,
@@ -29,14 +43,16 @@ module pcie_cfg_space
     input  logic [31:0] win_ldata
 );
 
-  localparam logic [31:0] COMMAND_RW   = 32'h0000_0546;  // mem, bus master, parity, SERR#, INTx disable
-  localparam logic [31:0] BAR0_RW      = ~((32'd1 << CFG.bar0_size_log2) - 32'd1);
-  localparam logic [31:0] DEVCTL_RW    = 32'h0000_79ff;  // not phantom functions, aux power, FLR
-  localparam logic [31:0] LINKCTL_RW   = 32'h0000_00cb;  // ASPM, RCB, common clock, ext sync
-  localparam logic [31:0] MSIXCTL_RW   = 32'hc000_0000;  // MSI-X Enable, Function Mask
+  localparam logic [31:0] COMMAND_RW    = 32'h0000_0546;  // mem, bus master, parity, SERR#, INTx disable
+  localparam logic [31:0] BAR0_RW       = ~((32'd1 << CFG.bar0_size_log2) - 32'd1);
+  localparam logic [31:0] DEVCTL_RW     = 32'h0000_79ff;  // not phantom functions, aux power, FLR
+  localparam logic [31:0] LINKCTL_RW    = 32'h0000_00cb;  // ASPM, RCB, common clock, ext sync
+  localparam logic [31:0] SRIOV_CTL_RW  = 32'h0000_0019;  // VF Enable, VF MSE, ARI Capable Hierarchy
 
-  localparam bit HAS_MSIX = CFG.msix_vectors != 6'd0;
-  localparam bit HAS_CAPS = CFG.caps[0] != '0;
+  localparam bit HAS_MSIX  = CFG.msix_vectors != 6'd0;
+  localparam bit HAS_CAPS  = CFG.caps[0] != '0;
+  localparam bit HAS_SRIOV = CFG.total_vfs != '0;
+  localparam int NF        = 1 + int'(CFG.total_vfs);
   localparam logic [7:0] CAPS_NEXT = HAS_CAPS ? 8'(CAPS_DW * 4) : 8'h00;
   localparam bit HAS_WIN = CFG.window_dw != '0;
   localparam logic [9:0] R_WIN_BAR  = 10'(CFG.window_dw) + 10'd1;
@@ -56,15 +72,30 @@ module pcie_cfg_space
   localparam logic [9:0] R_MSIX     = 10'h20;
   localparam logic [9:0] R_MSIX_TBL = 10'h21;
   localparam logic [9:0] R_MSIX_PBA = 10'h22;
+  localparam logic [9:0] R_ARI_CAP  = ARI_DW + 10'd1;
+  localparam logic [9:0] R_SRIOV_CTL   = SRIOV_DW + 10'd2;
+  localparam logic [9:0] R_SRIOV_VFS   = SRIOV_DW + 10'd3;
+  localparam logic [9:0] R_SRIOV_NUM   = SRIOV_DW + 10'd4;
+  localparam logic [9:0] R_SRIOV_ROUTE = SRIOV_DW + 10'd5;
+  localparam logic [9:0] R_SRIOV_DEV   = SRIOV_DW + 10'd6;
+  localparam logic [9:0] R_SRIOV_PAGES = SRIOV_DW + 10'd7;
+  localparam logic [9:0] R_SRIOV_PAGE  = SRIOV_DW + 10'd8;
+  localparam logic [9:0] R_SRIOV_BAR0  = SRIOV_DW + 10'd9;
 
   logic [9:0] caps_dw;
   assign caps_dw = addr - 10'(CAPS_DW);
 
+  logic        pf, pf_we;
   logic [31:0] command_q, bar0_q;
-  logic [31:0] devctl_q, linkctl_q, msixctl_q;
+  logic [31:0] devctl_q, linkctl_q;
   logic [7:0]  cacheline_q, intline_q;
   logic [7:0]  win_bar_q;
   logic [31:0] win_off_q, win_len_q, win_data_q;
+  logic [31:0] sriov_ctl_q, num_vfs_q, page_q, vf_bar0_q;
+  logic [MAX_FNS-1:0] bme_q, msix_en_q, msix_mask_q, flr_q;
+
+  assign pf    = fn == '0;
+  assign pf_we = we && pf;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -74,8 +105,11 @@ module pcie_cfg_space
       intline_q   <= '0;
       devctl_q    <= 32'h0000_2810;  // MRRS 512B, no snoop, relaxed ordering
       linkctl_q   <= '0;
-      msixctl_q   <= '0;
-    end else if (we) begin
+      sriov_ctl_q <= '0;
+      num_vfs_q   <= '0;
+      page_q      <= 32'd1;
+      vf_bar0_q   <= '0;
+    end else if (pf_we) begin
       case (addr)
         R_CMD:      command_q   <= wr_merge(command_q, wdata, be, COMMAND_RW);
         R_HDR:      if (be[0]) cacheline_q <= wdata[7:0];
@@ -83,10 +117,46 @@ module pcie_cfg_space
         R_INT:      if (be[0]) intline_q   <= wdata[7:0];
         R_DEVCTL:   devctl_q    <= wr_merge(devctl_q, wdata, be, DEVCTL_RW);
         R_LINKCTL:  linkctl_q   <= wr_merge(linkctl_q, wdata, be, LINKCTL_RW);
-        R_MSIX:     if (HAS_MSIX) msixctl_q <= wr_merge(msixctl_q, wdata, be, MSIXCTL_RW);
-        default: ;
+        default: begin
+          if (HAS_SRIOV) begin
+            case (addr)
+              R_SRIOV_CTL:  sriov_ctl_q <= wr_merge(sriov_ctl_q, wdata, be, SRIOV_CTL_RW);
+              R_SRIOV_NUM:  num_vfs_q   <= wr_merge(num_vfs_q, wdata, be, 32'hffff);
+              R_SRIOV_PAGE: page_q      <= wr_merge(page_q, wdata, be, 32'h1);
+              R_SRIOV_BAR0: vf_bar0_q   <= wr_merge(vf_bar0_q, wdata, be, BAR0_RW);
+              default: ;
+            endcase
+          end
+        end
       endcase
     end
+  end
+
+  logic vf_en;
+  assign vf_en   = HAS_SRIOV && sriov_ctl_q[0];
+  assign num_vfs = !vf_en ? '0 : num_vfs_q > 32'(CFG.total_vfs) ? CFG.total_vfs : fn_t'(num_vfs_q);
+
+  for (genvar i = 0; i < MAX_FNS; i++) begin : g_fn
+    assign fn_present[i] = i == 0 || (i < NF && fn_t'(i) <= num_vfs);
+    assign fn_active[i]  = fn_present[i] && !flr_q[i];
+
+    logic fn_we;
+    assign fn_we = we && fn == fn_t'(i) && i < NF;
+
+    always_ff @(posedge clk) begin
+      if (!rst_n || !fn_active[i]) begin
+        bme_q[i]       <= 1'b0;
+        msix_en_q[i]   <= 1'b0;
+        msix_mask_q[i] <= 1'b0;
+        flr_q[i]       <= 1'b0;
+      end else if (fn_we) begin
+        if (addr == R_CMD && be[0] && i != 0) bme_q[i] <= wdata[2];
+        if (addr == R_MSIX && be[3] && HAS_MSIX) {msix_en_q[i], msix_mask_q[i]} <= wdata[31:30];
+        if (addr == R_DEVCTL && be[1] && i != 0) flr_q[i] <= wdata[15];
+      end
+    end
+
+    assign bus_master[i] = i == 0 ? command_q[2] : bme_q[i];
   end
 
   always_ff @(posedge clk) begin
@@ -97,7 +167,7 @@ module pcie_cfg_space
       win_data_q <= '0;
     end else if (win_load) begin
       win_data_q <= win_ldata;
-    end else if (we) begin
+    end else if (pf_we) begin
       if (addr == R_WIN_BAR && be[0]) win_bar_q <= wdata[7:0];
       if (addr == R_WIN_OFF)  win_off_q  <= wr_merge(win_off_q, wdata, be, '1);
       if (addr == R_WIN_LEN)  win_len_q  <= wr_merge(win_len_q, wdata, be, '1);
@@ -112,11 +182,14 @@ module pcie_cfg_space
       32'd4:   win_be = win_off_q[1:0] != 2'd0 ? 4'b0000 : 4'b1111;
       default: win_be = 4'b0000;
     endcase
-    if (win_bar_q != 8'd0) win_be = 4'b0000;
+    if (win_bar_q != 8'd0 || !pf) win_be = 4'b0000;
   end
 
   assign win_addr = win_off_q;
   assign win_data = win_data_q;
+
+  logic [31:0] msixctl;
+  assign msixctl = {msix_en_q[fn], msix_mask_q[fn], 30'h0};
 
   always_comb begin
     case (addr)
@@ -135,12 +208,12 @@ module pcie_cfg_space
       R_LINKCTL:  rdata = 32'h0011_0000 | linkctl_q;   // link status: x1 at 2.5 GT/s
       R_LINKCAP2: rdata = 32'h0000_0002;               // supported speeds: 2.5 GT/s
       R_LINKCTL2: rdata = 32'h0000_0001;               // target link speed: 2.5 GT/s
-      R_MSIX:     rdata = HAS_MSIX ? {5'h0, 11'(CFG.msix_vectors - 6'd1), CAPS_NEXT, 8'h11} | msixctl_q : '0;
+      R_MSIX:     rdata = HAS_MSIX ? {5'h0, 11'(CFG.msix_vectors - 6'd1), CAPS_NEXT, 8'h11} | msixctl : '0;
       R_MSIX_TBL: rdata = HAS_MSIX ? CFG.msix_offset : '0;                       // BIR 0
       R_MSIX_PBA: rdata = HAS_MSIX ? CFG.msix_offset + 32'(MSIX_PBA) : '0;
       default:    rdata = caps_dw < 10'(CAPS_DWS) ? CFG.caps[caps_dw[$clog2(CAPS_DWS)-1:0]] : '0;
     endcase
-    if (HAS_WIN) begin
+    if (HAS_WIN && pf) begin
       case (addr)
         R_WIN_BAR:  rdata = rdata | {24'h0, win_bar_q};
         R_WIN_OFF:  rdata = win_off_q;
@@ -149,12 +222,38 @@ module pcie_cfg_space
         default: ;
       endcase
     end
+    if (HAS_SRIOV) begin
+      case (addr)
+        ARI_DW:        rdata = {pf ? {SRIOV_DW, 2'b00} : 12'h000, 4'h1, 16'h000e};
+        R_ARI_CAP:     rdata = '0;  // no next function
+        SRIOV_DW:      rdata = pf ? {12'h000, 4'h1, 16'h0010} : '0;
+        R_SRIOV_CTL:   rdata = pf ? sriov_ctl_q : '0;
+        R_SRIOV_VFS:   rdata = pf ? {2{16'(CFG.total_vfs)}} : '0;  // Total and Initial VFs
+        R_SRIOV_NUM:   rdata = pf ? num_vfs_q : '0;
+        R_SRIOV_ROUTE: rdata = pf ? 32'h0001_0001 : '0;            // VF Stride and First VF Offset
+        R_SRIOV_DEV:   rdata = pf ? {CFG.vf_device_id, 16'h0} : '0;
+        R_SRIOV_PAGES: rdata = pf ? 32'd1 : '0;                    // 4 KiB
+        R_SRIOV_PAGE:  rdata = pf ? page_q : '0;
+        R_SRIOV_BAR0:  rdata = pf ? vf_bar0_q : '0;
+        default: ;
+      endcase
+    end
+    if (!pf) begin
+      case (addr)
+        R_ID:     rdata = '1;
+        R_CMD:    rdata = {16'h0010, 13'h0, bme_q[fn], 2'b00};
+        R_HDR, R_BAR0, R_INT, R_DEVCTL: rdata = '0;
+        R_DEVCAP: rdata = 32'h1000_8000;  // and FLR
+        default: ;
+      endcase
+    end
   end
 
-  assign mem_en     = command_q[1];
-  assign bus_master = command_q[2];
-  assign bar0       = bar0_q;
-  assign msix_en    = msixctl_q[31];
-  assign msix_mask  = msixctl_q[30];
+  assign mem_en  = command_q[1];
+  assign bar0    = bar0_q;
+  assign vf_mse  = vf_en && sriov_ctl_q[3];
+  assign vf_bar0 = vf_bar0_q;
+  assign msix_en   = msix_en_q;
+  assign msix_mask = msix_mask_q;
 
 endmodule

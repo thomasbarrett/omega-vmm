@@ -7,6 +7,13 @@ package pcie_ep_pkg;
   localparam int CAPS_DW  = 'h24;
   localparam int CAPS_DWS = 'h40 - CAPS_DW;
 
+  // With VFs, every function has an ARI capability at 0x100, and the PF an
+  // SR-IOV capability at 0x110. VF n is function n.
+  localparam int  MAX_FNS  = 8;
+  localparam logic [9:0] ARI_DW   = 10'h40;
+  localparam logic [9:0] SRIOV_DW = 10'h44;
+  typedef logic [2:0] fn_t;
+
   typedef struct packed {
     logic [15:0] vendor_id;
     logic [15:0] device_id;
@@ -18,6 +25,8 @@ package pcie_ep_pkg;
     logic [5:0]  msix_vectors;   // 0: no MSI-X capability
     logic [31:0] msix_offset;    // BAR0 offset of the 4 KiB MSI-X page
     logic [5:0]  window_dw;      // config DW of a virtio_pci_cfg_cap among caps; 0: none
+    logic [2:0]  total_vfs;      // 0: no SR-IOV capability
+    logic [15:0] vf_device_id;
     logic [CAPS_DWS-1:0][31:0] caps;  // caps[0] == 0: none
   } ep_cfg_t;
 
