@@ -88,6 +88,8 @@ pub struct App {
     pub func: u8,
     /// `fn_active` as last sampled.
     pub active: u8,
+    /// The vectors each function's MSI-X capability offers.
+    pub vectors: [u8; 8],
 }
 
 impl Default for App {
@@ -105,6 +107,7 @@ impl Default for App {
             msix: VecDeque::new(),
             func: 0,
             active: 0,
+            vectors: [IDENTITY.msix_vectors as u8; 8],
         }
     }
 }
@@ -152,6 +155,7 @@ impl Chip for Ep {
             None => (0, 0, [0; 2]),
         };
         m.rq_fn = app.func;
+        m.msix_vectors = (app.vectors.iter().rev()).fold(0, |all, &v| all << 6 | u64::from(v));
         m.msix_fn = app.func;
         m.wd_valid = !app.wdata.is_empty();
         m.wd_data = app.wdata.front().copied().unwrap_or(0);

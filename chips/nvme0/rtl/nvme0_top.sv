@@ -21,8 +21,15 @@ module nvme0_top
 
   localparam pcie_ep_pkg::ep_cfg_t CFG = nvme0_id_pkg::PCIE_CFG;
   localparam int REGS_W = nvme0_regs_pkg::NVME0_REGS_MIN_ADDR_WIDTH;
+  // A controller for each function: the PF's is primary, each VF's secondary.
+  localparam int NC     = 1 + int'(CFG.total_vfs);
 
   logic              app_req, app_req_is_wr, app_rd_ack, app_rd_err, app_wr_ack, app_wr_err;
+  pcie_ep_pkg::fn_t  app_fn, fn;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [pcie_ep_pkg::MAX_FNS-1:0] fn_active;  // of functions past NC
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [pcie_ep_pkg::MAX_FNS-1:0][5:0] msix_vectors;
   logic [REGS_W-1:0] app_addr;
   logic [31:0]       app_wr_data, app_wr_biten, app_rd_data;
 
@@ -50,9 +57,7 @@ module nvme0_top
       .tx_data      (tx_data),
       .tx_ready     (tx_ready),
       .app_req      (app_req),
-      /* verilator lint_off PINCONNECTEMPTY */
-      .app_fn       (),
-      /* verilator lint_on PINCONNECTEMPTY */
+      .app_fn       (app_fn),
       .app_req_is_wr(app_req_is_wr),
       .app_addr     (app_addr),
       .app_wr_data  (app_wr_data),
@@ -64,7 +69,7 @@ module nvme0_top
       .app_wr_err   (app_wr_err),
       .rq_valid     (rq_valid),
       .rq_ready     (rq_ready),
-      .rq_fn        ('0),
+      .rq_fn        (fn),
       .rq_we        (rq_we),
       .rq_addr      (rq_addr),
       .rq_len       (rq_len),
@@ -78,80 +83,112 @@ module nvme0_top
       .rd_err       (rd_err),
       .rd_data      (rd_data),
       .msix_req     (msix_req),
-      .msix_fn      ('0),
+      .msix_fn      (fn),
       .msix_vector  (msix_vector),
-      /* verilator lint_off PINCONNECTEMPTY */
-      .fn_active    (),
-      /* verilator lint_on PINCONNECTEMPTY */
+      .fn_active    (fn_active),
+      .msix_vectors (msix_vectors),
       .app_clkreq   (busy),
       .clkreq       (clkreq)
   );
 
-  nvme0_regs_pkg::nvme0_regs__in_t  hwif_in;
-  nvme0_regs_pkg::nvme0_regs__out_t hwif_out;
+  nvme0_regs_pkg::nvme0_regs__in_t  hwif_in[NC];
+  nvme0_regs_pkg::nvme0_regs__out_t hwif_out[NC];
 
-  if ($size(hwif_out.DB) != NQ) begin : g_check_nq
-    $error("nvme0.rdl has %0d doorbell pairs, NQ is %0d", $size(hwif_out.DB), NQ);
+  if ($size(hwif_out[0].DB) != NQ) begin : g_check_nq
+    $error("nvme0.rdl has %0d doorbell pairs, NQ is %0d", $size(hwif_out[0].DB), NQ);
   end
 
-  nvme0_regs u_regs (
-      .clk                 (clk),
-      .rst                 (!rst_n),
-      .s_cpuif_req         (app_req),
-      .s_cpuif_req_is_wr   (app_req_is_wr),
-      .s_cpuif_addr        (app_addr),
-      .s_cpuif_wr_data     (app_wr_data),
-      .s_cpuif_wr_biten    (app_wr_biten),
-      /* verilator lint_off PINCONNECTEMPTY */
-      .s_cpuif_req_stall_wr(),
-      .s_cpuif_req_stall_rd(),
-      /* verilator lint_on PINCONNECTEMPTY */
-      .s_cpuif_rd_ack      (app_rd_ack),
-      .s_cpuif_rd_err      (app_rd_err),
-      .s_cpuif_rd_data     (app_rd_data),
-      .s_cpuif_wr_ack      (app_wr_ack),
-      .s_cpuif_wr_err      (app_wr_err),
-      .hwif_in             (hwif_in),
-      .hwif_out            (hwif_out)
-  );
+  logic [15:0]         sq_tail[NC*NQ], cq_head[NC*NQ];
+  logic [NC*NQ-1:0]    sq_db_clr, cq_db_clr;
+  logic [NC-1:0]       cc_en, rdy, cfs, ctl_rst, reg_rd_ack, reg_rd_err, reg_wr_ack, reg_wr_err;
+  logic [31:0]         reg_rd_data[NC];
+  logic [11:0]         asqs[NC], acqs[NC];
+  logic [63:12]        asq[NC], acq[NC];
+  logic [15:0]         vectors[NC];
+  logic                ram_we, ram_re;
+  logic [$clog2(NC*NS_WORDS)-1:0] ram_addr;
+  logic [31:0]         ram_wdata, ram_rdata;
 
-  logic [15:0]      sq_tail[NQ], cq_head[NQ];
-  logic [NQ-1:0]    sq_db_clr, cq_db_clr;
-  logic             rdy, cfs;
-  logic             ram_we, ram_re;
-  logic [RAM_W-1:0] ram_addr;
-  logic [31:0]      ram_wdata, ram_rdata;
+  // Each controller's registers, held in reset while its function is.
+  for (genvar c = 0; c < NC; c++) begin : g_ctl
+    nvme0_regs u_regs (
+        .clk                 (clk),
+        .rst                 (!rst_n || !fn_active[c] || ctl_rst[c]),
+        .s_cpuif_req         (app_req && app_fn == pcie_ep_pkg::fn_t'(c)),
+        .s_cpuif_req_is_wr   (app_req_is_wr),
+        .s_cpuif_addr        (app_addr),
+        .s_cpuif_wr_data     (app_wr_data),
+        .s_cpuif_wr_biten    (app_wr_biten),
+        /* verilator lint_off PINCONNECTEMPTY */
+        .s_cpuif_req_stall_wr(),
+        .s_cpuif_req_stall_rd(),
+        /* verilator lint_on PINCONNECTEMPTY */
+        .s_cpuif_rd_ack      (reg_rd_ack[c]),
+        .s_cpuif_rd_err      (reg_rd_err[c]),
+        .s_cpuif_rd_data     (reg_rd_data[c]),
+        .s_cpuif_wr_ack      (reg_wr_ack[c]),
+        .s_cpuif_wr_err      (reg_wr_err[c]),
+        .hwif_in             (hwif_in[c]),
+        .hwif_out            (hwif_out[c])
+    );
 
-  for (genvar i = 0; i < NQ; i++) begin : g_db
-    assign sq_tail[i] = hwif_out.DB[i].SQTDBL.SQT.value;
-    assign cq_head[i] = hwif_out.DB[i].CQHDBL.CQH.value;
-    assign hwif_in.DB[i].SQTDBL.SQT.hwclr = sq_db_clr[i];
-    assign hwif_in.DB[i].CQHDBL.CQH.hwclr = cq_db_clr[i];
+    for (genvar i = 0; i < NQ; i++) begin : g_db
+      assign sq_tail[c*NQ+i] = hwif_out[c].DB[i].SQTDBL.SQT.value;
+      assign cq_head[c*NQ+i] = hwif_out[c].DB[i].CQHDBL.CQH.value;
+      assign hwif_in[c].DB[i].SQTDBL.SQT.hwclr = sq_db_clr[c*NQ+i];
+      assign hwif_in[c].DB[i].CQHDBL.CQH.hwclr = cq_db_clr[c*NQ+i];
+    end
+
+    assign cc_en[c] = hwif_out[c].CC.EN.value;
+    assign asqs[c]  = hwif_out[c].AQA.ASQS.value;
+    assign acqs[c]  = hwif_out[c].AQA.ACQS.value;
+    assign asq[c]   = {hwif_out[c].ASQ_HI.ASQB.value, hwif_out[c].ASQ_LO.ASQB.value};
+    assign acq[c]   = {hwif_out[c].ACQ_HI.ACQB.value, hwif_out[c].ACQ_LO.ACQB.value};
+
+    assign hwif_in[c].CSTS.RDY.next  = rdy[c];
+    assign hwif_in[c].CSTS.CFS.next  = cfs[c];
+    assign hwif_in[c].CSTS.SHST.next = hwif_out[c].CC.SHN.value != '0 ? 2'b10 : 2'b00;
   end
 
-  assign hwif_in.CSTS.RDY.next  = rdy;
-  assign hwif_in.CSTS.CFS.next  = cfs;
-  assign hwif_in.CSTS.SHST.next = hwif_out.CC.SHN.value != '0 ? 2'b10 : 2'b00;
+  // A controller's MSI-X Table Size is its vectors, or 1 if it has none.
+  always_comb begin
+    msix_vectors = {pcie_ep_pkg::MAX_FNS{CFG.msix_vectors}};
+    for (int c = 1; c < NC; c++) msix_vectors[c] = vectors[c] == '0 ? 6'd1 : 6'(vectors[c]);
+  end
+
+  always_comb begin
+    app_rd_data = '0;
+    for (int c = 0; c < NC; c++) if (reg_rd_ack[c]) app_rd_data |= reg_rd_data[c];
+  end
+
+  assign app_rd_ack = |reg_rd_ack;
+  assign app_rd_err = |reg_rd_err;
+  assign app_wr_ack = |reg_wr_ack;
+  assign app_wr_err = |reg_wr_err;
 
   nvme0_ctrl #(
       .VID    (CFG.vendor_id),
       .SSVID  (CFG.subsys_vendor_id),
-      .VECTORS(int'(CFG.msix_vectors))
+      .VECTORS(int'(CFG.msix_vectors)),
+      .NC     (NC)
   ) u_ctrl (
       .clk        (clk),
       .rst_n      (rst_n),
-      .cc_en      (hwif_out.CC.EN.value),
-      .mqes       (hwif_out.CAP_LO.MQES.value),
-      .asqs       (hwif_out.AQA.ASQS.value),
-      .acqs       (hwif_out.AQA.ACQS.value),
-      .asq        ({hwif_out.ASQ_HI.ASQB.value, hwif_out.ASQ_LO.ASQB.value}),
-      .acq        ({hwif_out.ACQ_HI.ACQB.value, hwif_out.ACQ_LO.ACQB.value}),
+      .cc_en      (cc_en),
+      .mqes       (hwif_out[0].CAP_LO.MQES.value),
+      .asqs       (asqs),
+      .acqs       (acqs),
+      .asq        (asq),
+      .acq        (acq),
       .sq_tail    (sq_tail),
       .cq_head    (cq_head),
       .sq_db_clr  (sq_db_clr),
       .cq_db_clr  (cq_db_clr),
       .rdy        (rdy),
       .cfs        (cfs),
+      .ctl_rst    (ctl_rst),
+      .vectors    (vectors),
+      .fn         (fn),
       .rq_valid   (rq_valid),
       .rq_ready   (rq_ready),
       .rq_we      (rq_we),
@@ -175,7 +212,7 @@ module nvme0_top
   );
 
   spram #(
-      .WORDS(NS_BLOCKS * 128)
+      .WORDS(NC * NS_WORDS)
   ) u_ram (
       .clk  (clk),
       .we   (ram_we),

@@ -75,6 +75,7 @@ module accel0_top (
       /* verilator lint_off PINCONNECTEMPTY */
       .fn_active    (),
       /* verilator lint_on PINCONNECTEMPTY */
+      .msix_vectors ({pcie_ep_pkg::MAX_FNS{accel0_id_pkg::PCIE_CFG.msix_vectors}}),
       .app_clkreq   (1'b0),
       .clkreq       (clkreq)
   );

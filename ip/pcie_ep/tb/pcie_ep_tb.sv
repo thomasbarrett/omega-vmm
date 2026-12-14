@@ -67,6 +67,7 @@ module pcie_ep_tb
     input  logic [4:0]  msix_vector,
 
     output logic [MAX_FNS-1:0] fn_active,
+    input  logic [MAX_FNS-1:0][5:0] msix_vectors,
 
     input  logic        app_clkreq,
     output logic        clkreq

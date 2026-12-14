@@ -75,6 +75,9 @@ module pcie_ep
     input  logic [4:0]  msix_vector,
 
     output logic [MAX_FNS-1:0] fn_active,
+    // The vectors each function's MSI-X capability offers, from 1 to
+    // CFG.msix_vectors: an app with VFs may give each only some.
+    input  logic [MAX_FNS-1:0][5:0] msix_vectors,
 
     input  logic        app_clkreq,
     output logic        clkreq
@@ -202,6 +205,7 @@ module pcie_ep
       .bus_master(bus_master),
       .msix_en   (msix_en),
       .msix_mask (msix_mask),
+      .msix_vectors(msix_vectors),
       .vf_mse    (vf_mse),
       .vf_bar0   (vf_bar0),
       .num_vfs   (num_vfs),

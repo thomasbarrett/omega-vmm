@@ -111,8 +111,9 @@ omega-vmm ... --api-socket /tmp/vmm.sock \
     --net tap=tap0,bus=sw0.1
 ```
 
-- **SR-IOV.** A device given one socket per VF in `vfs=` becomes a physical
-  function, with the SR-IOV and ARI capabilities.
+- **SR-IOV.** A device on a TLP link brings its own VFs, as `nvme0` does.
+  Over vfio-user, a device given one socket per VF in `vfs=` becomes a
+  physical function, with the SR-IOV and ARI capabilities.
 - **IOMMU.** `iommu=on` puts a root port behind a virtio-iommu, which the
   guest learns of from an ACPI VIOT table. Every device below that port is
   translated, including hot-plugged devices and VFs. ACS on every port
@@ -140,7 +141,7 @@ lists the endpoints.
 | virtio-console | VMM: the guest's console |
 | `virtio_net0` | RTL: virtio-net with an Ethernet port on a host tap |
 | `virtio_blk0` | RTL: virtio-blk on 1 MiB of on-chip RAM |
-| `nvme0` | RTL: an NVM Express 1.2 controller with a 1 MiB namespace |
+| `nvme0` | RTL: an NVM Express 1.2 controller with a 1 MiB namespace, and 2 VFs with secondary controllers |
 | `accel0` | RTL: an SR-IOV accelerator with an [out-of-tree driver](drivers/accel) |
 
 Each RTL device is built on [`pcie_ep`](ip/pcie_ep), a PCIe endpoint, and
@@ -176,8 +177,7 @@ omega-vmm is under active development, and its flags and API may change.
 
 - Guests boot directly from a kernel and initramfs. There is no firmware.
 - There is no snapshot, restore or live migration.
-- SR-IOV VFs come from the VMM, one vfio-user server each; RTL devices on
-  a TLP link do not yet implement their own.
+- Over vfio-user, a device is its PF alone.
 
 ## 7. Relationship with rust-vmm
 

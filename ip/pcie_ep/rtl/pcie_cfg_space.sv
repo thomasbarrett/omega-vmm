@@ -32,6 +32,7 @@ module pcie_cfg_space
     output logic [MAX_FNS-1:0] bus_master,
     output logic [MAX_FNS-1:0] msix_en,
     output logic [MAX_FNS-1:0] msix_mask,
+    input  logic [MAX_FNS-1:0][5:0] msix_vectors,
     output logic               vf_mse,
     output logic [31:0]        vf_bar0,
     output fn_t                num_vfs,
@@ -208,7 +209,7 @@ module pcie_cfg_space
       R_LINKCTL:  rdata = 32'h0011_0000 | linkctl_q;   // link status: x1 at 2.5 GT/s
       R_LINKCAP2: rdata = 32'h0000_0002;               // supported speeds: 2.5 GT/s
       R_LINKCTL2: rdata = 32'h0000_0001;               // target link speed: 2.5 GT/s
-      R_MSIX:     rdata = HAS_MSIX ? {5'h0, 11'(CFG.msix_vectors - 6'd1), CAPS_NEXT, 8'h11} | msixctl : '0;
+      R_MSIX:     rdata = HAS_MSIX ? {5'h0, 11'(msix_vectors[fn] - 6'd1), CAPS_NEXT, 8'h11} | msixctl : '0;
       R_MSIX_TBL: rdata = HAS_MSIX ? CFG.msix_offset : '0;                       // BIR 0
       R_MSIX_PBA: rdata = HAS_MSIX ? CFG.msix_offset + 32'(MSIX_PBA) : '0;
       default:    rdata = caps_dw < 10'(CAPS_DWS) ? CFG.caps[caps_dw[$clog2(CAPS_DWS)-1:0]] : '0;
