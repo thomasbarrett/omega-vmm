@@ -32,6 +32,10 @@ package pcie_ep_pkg;
 
   localparam logic [11:0] MSIX_PBA = 12'h800;
 
+  // The longest MRd or MWr the endpoint completes: 32 bytes, a CPU's
+  // widest access.
+  localparam int MEM_MAX_DW = 8;
+
   localparam logic [2:0] FMT_3DW_NODATA = 3'b000;
   localparam logic [2:0] FMT_3DW_DATA   = 3'b010;
 
@@ -58,6 +62,15 @@ package pcie_ep_pkg;
       4'b01?1, 4'b1?10:          return 12'd3;
       4'b0011, 4'b0110, 4'b1100: return 12'd2;
       default:                   return 12'd1;
+    endcase
+  endfunction
+
+  function automatic logic [1:0] be_last_byte(input logic [3:0] be);
+    casez (be)
+      4'b1???: return 2'd3;
+      4'b01??: return 2'd2;
+      4'b001?: return 2'd1;
+      default: return 2'd0;
     endcase
   endfunction
 

@@ -1,6 +1,8 @@
-// PCIe transaction layer for 1-DW CfgRd0/CfgWr0 and MRd/MWr to BAR0, one TLP
-// at a time. Other non-posted requests get UR; other posted TLPs, and any
-// with a prefix, are dropped.
+// PCIe transaction layer for 1-DW CfgRd0/CfgWr0, and MRd/MWr of up to
+// MEM_MAX_DW DWs within BAR0, one TLP at a time; each DW of a memory request
+// is an access of its own, a read's gathered into one completion, which is a
+// Completer Abort if any fails. Other non-posted requests get UR; other
+// posted TLPs, and any with a prefix, are dropped.
 //
 // With CFG.total_vfs, the PF has SR-IOV: VF n is function n, with its BAR0
 // at VF BAR0 + n - 1 times BAR0's size. app_fn says whose BAR0 an app access
@@ -89,13 +91,16 @@ module pcie_ep
   typedef enum logic [1:0] {S_RX, S_EXEC, S_APP, S_TX} state_t;
   state_t state_q;
 
-  logic [31:0] rx_buf_q[5];
-  logic [2:0]  rx_beats_q;
+  localparam int RX_DWS = 4 + MEM_MAX_DW;
+  localparam int TX_DWS = 3 + MEM_MAX_DW;
+
+  logic [31:0] rx_buf_q[RX_DWS];
+  logic [3:0]  rx_beats_q;
   logic        rx_overflow_q;
-  logic [2:0]  rx_idx;
+  logic [3:0]  rx_idx;
 
   assign rx_ready = (state_q == S_RX);
-  assign rx_idx   = rx_sop ? 3'd0 : rx_beats_q;
+  assign rx_idx   = rx_sop ? 4'd0 : rx_beats_q;
 
   logic [2:0]  fmt;
   logic [4:0]  tlp_type;
@@ -104,9 +109,15 @@ module pcie_ep
   logic [15:0] requester_id;
   logic [7:0]  tag;
   logic [3:0]  first_be, last_be;
+  logic [3:0]  hdr_dws;
   /* verilator lint_off UNUSEDSIGNAL */
   logic [31:0] addr_lo, addr_hi, payload;
   /* verilator lint_on UNUSEDSIGNAL */
+  // The DW of a memory request being served, its address and byte enables.
+  logic [2:0]  dw_q;
+  logic        last_dw;
+  logic [31:0] dw_addr;
+  logic [3:0]  dw_be;
   logic [7:0]  cfg_bus;
   logic [7:0]  cfg_fn;  // ARI: the device number is part of it
   logic [9:0]  cfg_dw;
@@ -121,9 +132,13 @@ module pcie_ep
   assign tag          = rx_buf_q[1][15:8];
   assign first_be     = rx_buf_q[1][3:0];
   assign last_be      = rx_buf_q[1][7:4];
+  assign hdr_dws      = hdr_4dw ? 4'd4 : 4'd3;
   assign addr_hi      = hdr_4dw ? rx_buf_q[2] : 32'h0;
   assign addr_lo      = hdr_4dw ? rx_buf_q[3] : rx_buf_q[2];
-  assign payload      = bswap32(hdr_4dw ? rx_buf_q[4] : rx_buf_q[3]);
+  assign payload      = bswap32(rx_buf_q[hdr_dws + 4'(dw_q)]);
+  assign last_dw      = 10'(dw_q) == length - 10'd1;
+  assign dw_addr      = addr_lo + {27'h0, dw_q, 2'b00};
+  assign dw_be        = dw_q == '0 ? first_be : last_dw ? last_be : 4'hf;
   assign cfg_bus      = rx_buf_q[2][31:24];
   assign cfg_fn       = rx_buf_q[2][23:16];
   assign cfg_dw       = rx_buf_q[2][11:2];
@@ -138,6 +153,8 @@ module pcie_ep
   fn_t                num_vfs, vf, fn;
   logic               cfg_fn_ok, vf_hit;
   logic        is_mem, is_cfg0, is_msg, is_cpl, posted, well_formed, bar0_hit, do_cfg, do_mem;
+  logic        mem_len_ok, in_bar;
+  logic [BAR0_W-2:0] last_off;
   logic        msix_hit, app_hit, do_app, win, do_bar;
   logic [31:0] win_addr, win_data, win_ldata, win_mask;
   logic [3:0]  win_be;
@@ -150,9 +167,17 @@ module pcie_ep
   assign is_msg      = (tlp_type[4:3] == 2'b10);
   assign is_cpl      = (tlp_type == TYPE_CPL);
   assign posted      = has_prefix || is_msg || is_cpl || (is_mem && has_data);
-  assign well_formed = !has_prefix && !rx_overflow_q && length == 10'd1 &&
-                       last_be == 4'b0 &&
-                       rx_beats_q == (hdr_4dw ? 3'd4 : 3'd3) + {2'b0, has_data};
+  // Byte enables of more than one DW are the first's and the last's, and
+  // neither is empty; a request stays within a 4 KiB page.
+  assign mem_len_ok  = length != '0 && length <= 10'(MEM_MAX_DW) &&
+                       (length == 10'd1) == (last_be == 4'b0) &&
+                       (length == 10'd1 || first_be != 4'b0) &&
+                       {1'b0, addr_lo[11:2]} + {1'b0, length} <= 11'd1024;
+  assign well_formed = !has_prefix && !rx_overflow_q &&
+                       (is_mem ? mem_len_ok : length == 10'd1 && last_be == 4'b0) &&
+                       10'(rx_beats_q) == 10'(hdr_dws) + (has_data ? length : 10'd0);
+  assign last_off    = {1'b0, addr_lo[BAR0_W-1:2]} + (BAR0_W-1)'(length - 10'd1);
+  assign in_bar      = !last_off[BAR0_W-2];
   assign bar0_hit    = mem_en && addr_hi == 32'h0 &&
                        addr_lo[31:BAR0_W] == bar0[31:BAR0_W];
   // VF BARs are aligned to their size, so a VF's index is the offset's top.
@@ -162,15 +187,15 @@ module pcie_ep
                        vf_off[31:BAR0_W] < (32 - BAR0_W)'(num_vfs);
   assign cfg_fn_ok   = cfg_fn < 8'(MAX_FNS) && fn_present[cfg_fn[2:0]];
   assign do_cfg      = well_formed && is_cfg0 && cfg_fn_ok;
-  assign do_mem      = well_formed && is_mem && (bar0_hit || vf_hit);
+  assign do_mem      = well_formed && is_mem && (bar0_hit || vf_hit) && in_bar;
   assign fn          = is_cfg0 ? cfg_fn[2:0] : bar0_hit ? '0 : vf + fn_t'(1);
   assign win         = do_cfg && CFG.window_dw != '0 &&
                        cfg_dw == 10'(CFG.window_dw) + 10'd4 && win_be != 4'b0 &&
                        win_addr[31:BAR0_W] == '0;
   assign do_bar      = do_mem || win;
   assign win_shift   = {win_addr[1:0], 3'b000};
-  assign bar_addr    = win ? win_addr : addr_lo;
-  assign bar_be      = win ? win_be : first_be;
+  assign bar_addr    = win ? win_addr : dw_addr;
+  assign bar_be      = win ? win_be : dw_be;
   assign bar_wdata   = win ? wr_merge(win_data, payload, first_be, '1) << win_shift : payload;
   assign msix_hit    = CFG.msix_vectors != 6'd0 &&
                        ((bar_addr ^ CFG.msix_offset) & MSIX_PAGE) == '0;
@@ -282,6 +307,7 @@ module pcie_ep
   assign done = (exec && !do_app) || ((exec || state_q == S_APP) && do_app && app_ack);
 
   logic [7:0]  my_bus_q;
+  logic        err_q;  // an earlier DW of the request failed
   logic [2:0]  cpl_status;
   logic        cpl_with_data;
   logic [11:0] cpl_byte_count;
@@ -289,9 +315,13 @@ module pcie_ep
   logic [31:0] cpl_data;
 
   assign cpl_status     = !(do_cfg || do_mem) ? CPL_UR :
-                          (do_app && app_err) ? CPL_CA : CPL_SC;
+                          (err_q || (do_app && app_err)) ? CPL_CA : CPL_SC;
   assign cpl_with_data  = cpl_status == CPL_SC && !has_data;
-  assign cpl_byte_count = is_mem ? be_byte_count(first_be) : 12'd4;
+  // Spec Table 2-38 "Calculating Byte Count from Length and Byte Enables"
+  assign cpl_byte_count = !is_mem ? 12'd4 :
+                          length == 10'd1 ? be_byte_count(first_be) :
+                          {length, 2'b00} - 12'(be_first_byte(first_be)) -
+                          12'(2'd3 - be_last_byte(last_be));
   assign cpl_lower_addr = is_mem ? {addr_lo[6:2], be_first_byte(first_be)} : 7'd0;
   assign bar_rdata      = do_app ? app_rd_data : msix_hit ? msix_rdata : '0;
   assign win_mask       = be_to_mask(win_be) >> win_shift;
@@ -317,7 +347,7 @@ module pcie_ep
     rd_last  = 1'b0;
     rd_err   = 1'b0;
     rd_data  = bswap32(rx_data);
-    if (state_q == S_RX && rx_valid && !rx_sop && rx_beats_q >= 3'd3 && cpl_for_us &&
+    if (state_q == S_RX && rx_valid && !rx_sop && rx_beats_q >= 4'd3 && cpl_for_us &&
         has_data && cpl_ok) begin
       rd_valid = 1'b1;
       rd_last  = rx_eop && cpl_bytes == {length, 2'b00};
@@ -369,15 +399,15 @@ module pcie_ep
       .busy        (rq_busy)
   );
 
-  logic [31:0] tx_buf_q[4];
-  logic [1:0]  tx_idx_q, tx_last_q;
+  logic [31:0] tx_buf_q[TX_DWS];
+  logic [3:0]  tx_idx_q, tx_last_q;
   logic        cpl_tx;
 
   assign cpl_tx      = (state_q == S_TX);
   assign tx_rq       = tx_held_q ? tx_rq_q : !cpl_tx;
   assign tx_valid    = tx_rq ? rq_tx_valid : cpl_tx;
   assign tx_data     = tx_rq ? rq_tx_data : tx_buf_q[tx_idx_q];
-  assign tx_sop      = tx_rq ? rq_tx_sop : (tx_idx_q == 2'd0);
+  assign tx_sop      = tx_rq ? rq_tx_sop : (tx_idx_q == 4'd0);
   assign tx_eop      = tx_rq ? rq_tx_eop : (tx_idx_q == tx_last_q);
   assign rq_tx_ready = tx_rq && tx_ready;
 
@@ -394,6 +424,8 @@ module pcie_ep
       tx_held_q     <= 1'b0;
       tx_rq_q       <= 1'b0;
       my_bus_q      <= '0;
+      dw_q          <= '0;
+      err_q         <= 1'b0;
     end else begin
       if (tx_valid && tx_ready && tx_eop) begin
         tx_held_q <= 1'b0;
@@ -405,17 +437,24 @@ module pcie_ep
       case (state_q)
         S_RX: begin
           if (rx_valid) begin
-            if (rx_idx < 3'd5) rx_buf_q[rx_idx] <= rx_data;
-            rx_overflow_q <= (rx_sop ? 1'b0 : rx_overflow_q) || rx_idx == 3'd5;
-            rx_beats_q    <= (rx_idx == 3'd5) ? 3'd5 : rx_idx + 3'd1;
+            if (rx_idx < 4'(RX_DWS)) rx_buf_q[rx_idx] <= rx_data;
+            rx_overflow_q <= (rx_sop ? 1'b0 : rx_overflow_q) || rx_idx == 4'(RX_DWS);
+            rx_beats_q    <= (rx_idx == 4'(RX_DWS)) ? 4'(RX_DWS) : rx_idx + 4'd1;
+            dw_q          <= '0;
+            err_q         <= 1'b0;
             if (rx_eop) state_q <= S_EXEC;
           end
         end
 
         S_EXEC, S_APP: begin
           if (exec && do_cfg && has_data) my_bus_q <= cfg_bus;
+          if (done && !has_data) tx_buf_q[4'd3 + 4'(dw_q)] <= bswap32(cpl_data);
           if (!done) begin
             state_q <= S_APP;
+          end else if (do_mem && !last_dw) begin
+            dw_q    <= dw_q + 3'd1;
+            err_q   <= err_q || (do_app && app_err);
+            state_q <= S_EXEC;
           end else if (posted) begin
             state_q <= S_RX;
           end else begin
@@ -423,12 +462,11 @@ module pcie_ep
                             1'b0, rx_buf_q[0][22:20],  // TC
                             2'b0, 4'b0,
                             rx_buf_q[0][13:12],        // Attr
-                            2'b0, cpl_with_data ? 10'd1 : 10'd0};
+                            2'b0, cpl_with_data ? (is_mem ? length : 10'd1) : 10'd0};
             tx_buf_q[1] <= {my_bus_q, 5'h0, fn,        // Completer ID
                             cpl_status, 1'b0, cpl_byte_count};
             tx_buf_q[2] <= {requester_id, tag, 1'b0, cpl_lower_addr};
-            tx_buf_q[3] <= bswap32(cpl_data);
-            tx_last_q   <= cpl_with_data ? 2'd3 : 2'd2;
+            tx_last_q   <= cpl_with_data ? 4'd2 + 4'(dw_q) + 4'd1 : 4'd2;
             tx_idx_q    <= '0;
             state_q     <= S_TX;
           end
@@ -436,7 +474,7 @@ module pcie_ep
 
         S_TX: begin
           if (tx_ready && !tx_rq) begin
-            tx_idx_q <= tx_idx_q + 2'd1;
+            tx_idx_q <= tx_idx_q + 4'd1;
             if (tx_eop) state_q <= S_RX;
           end
         end
