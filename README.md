@@ -19,7 +19,7 @@ omega-vmm --kernel bzImage --initramfs root.cpio --cpus 4 --memory 2G \
 - **Devices**: a 16550 serial port; virtio-net on a tap, multi-queue,
   with checksum and segmentation offloads; virtio-blk on io_uring,
   multi-queue; virtio-vsock on Unix sockets; virtio-console;
-  virtio-iommu.
+  virtio-iommu or Intel VT-d.
 - **Passthrough**: host PCI functions bound to vfio-pci, through VFIO and
   iommufd; devices served over vfio-user.
 - **Control**: a REST API on a Unix socket, and `omega-remote` to use it.
@@ -36,8 +36,8 @@ Express fabric:
   that dies is a surprise removal and a Surprise Down error, and
   `omega-remote inject-error` has a port detect any error it could.
 - **SR-IOV**: ARI and ACS, with VFs the guest's own driver enables.
-- **IOMMU**: virtio-iommu for the devices below each root port with
-  `iommu=on`.
+- **IOMMU**: virtio-iommu, or with `--iommu intel` a VT-d remapping
+  unit, for the devices below each root port with `iommu=on`.
 - **PCIe link**: a device in another process, or on another host,
   exchanging TLPs with its port over a Unix socket or TCP. It keeps its
   own configuration space, BARs and MSI-X table, as hardware does.
