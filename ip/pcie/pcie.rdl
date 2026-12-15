@@ -1,3 +1,5 @@
+// The properties a chip's RDL gives its PCIe function, which the hard IP
+// and the shell take from the generated identity.
 property pci_vendor_id        { type = longint unsigned; component = addrmap; };
 property pci_device_id        { type = longint unsigned; component = addrmap; };
 property pci_revision         { type = longint unsigned; component = addrmap; };

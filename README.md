@@ -3,7 +3,9 @@
 [![CI](https://github.com/thomasbarrett/omega-vmm/actions/workflows/ci.yml/badge.svg)](https://github.com/thomasbarrett/omega-vmm/actions/workflows/ci.yml)
 
 A virtual machine monitor for Linux guests on KVM, in Rust, built on
-[rust-vmm](https://github.com/rust-vmm) crates. x86-64.
+[rust-vmm](https://github.com/rust-vmm) crates, that gives its guests a PCI
+Express fabric; and a place to build the devices on it, in SystemVerilog or
+Rust, which Linux drives with its own drivers. x86-64.
 
 ```sh
 omega-vmm --kernel bzImage --initramfs root.cpio --cpus 4 --memory 2G \
@@ -44,15 +46,38 @@ Express fabric:
   VT-d, a device on a PCIe link may use Address Translation Services.
 - **PCIe link**: a device in another process, or on another host,
   exchanging TLPs with its port over a Unix socket or TCP. It keeps its
-  own configuration space, BARs and MSI-X table, as hardware does.
-- **RTL devices**: SystemVerilog chips, run in Verilator and served on a
-  PCIe link or over vfio-user, which Linux drives with its own drivers.
-  A chip's core has only AXI ports, as an AWS F2 custom logic does: BAR0
-  on AXI4-Lite, BAR2 and DMA on 512-bit AXI4 with IDs, and MSI-X. A shell
-  bridges them to the PCIe hard IP's AXI4-Stream interface (AMD PG213),
-  with many requests in flight each way, sized by Device Control: in
-  Rust, which also takes devices written in Rust, or `pcie_axi_bridge` in
-  RTL.
+  own configuration space, BARs and MSI-X table, as hardware does. The
+  chips of [Building devices](#building-devices) are served this way, or
+  over vfio-user.
+
+## Building devices
+
+A device is a chip on the fabric: a model of the PCIe hard IP, a shell,
+and the chip's own logic, its core.
+
+```
+guest driver ── root port ── PCIe link ── hard IP   Rust, AMD PG213's user interface
+                                          shell     AXI bridge, in Rust or RTL
+                                          core      RTL, or a Rust Device
+```
+
+- **Cores** have only AXI ports, as an AWS F2 custom logic does: BAR0 on
+  AXI4-Lite, BAR2 and DMA on 512-bit AXI4 with IDs, and MSI-X
+  ([`pcie_axi_ports.svh`](ip/axi/rtl/pcie_axi_ports.svh)).
+- **The shell** bridges them to the hard IP with many requests in flight
+  each way, sized by Device Control. The one in Rust is the default;
+  `pcie_axi_bridge`, in RTL, passes the same tests and synthesizes. A
+  design with a datapath of its own writes its own shell on the hard IP's
+  streams, in either language.
+- **Rust devices** implement `Device` at the same AXI-level boundary,
+  without Verilator.
+
+| AWS F2 | Core |
+| --- | --- |
+| OCL, AXI4-Lite | `s_axil_*`: BAR0 |
+| PCIS, 512-bit AXI4 | `s_axi_*`: BAR2 |
+| PCIM, 512-bit AXI4 | `m_axi_*`: DMA |
+| `apppf_irq` | `irq_*`: MSI-X |
 
 | Chip | |
 | --- | --- |
@@ -60,6 +85,10 @@ Express fabric:
 | `virtio_net0` | virtio-net on a host tap |
 | `virtio_blk0` | virtio-blk on on-chip RAM |
 | `accel0` | SR-IOV accelerator, [out-of-tree driver](drivers/accel) |
+
+A chip's registers are SystemRDL, from which `make regs` generates its RTL,
+Rust and C. `make synth CHIP=nvme0` synthesizes a chip to gates, and
+`make check CHIP=nvme0` runs everything for one.
 
 ## Build
 
@@ -76,20 +105,8 @@ A kernel and an initramfs, the guest's whole root file system in memory:
 omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio
 ```
 
-Ubuntu's cloud image, its root file system on a disk. `make ubuntu` fetches
-the image with its kernel and initrd, makes a cloud-init seed that sets the
-password to `ubuntu`, and runs:
-
-```sh
-omega-vmm --kernel build/cloudimg/vmlinuz --initramfs build/cloudimg/initrd \
-    --cpus 2 --memory 2G \
-    --cmdline "console=ttyS0 root=LABEL=cloudimg-rootfs ro systemd.mask=systemd-networkd-wait-online.service" \
-    --root-port id=rp0 --root-port id=rp1 \
-    --disk path=disk.raw,bus=rp0 --disk path=seed.img,readonly=on,bus=rp1
-```
-
-Without a NIC, the mask keeps Ubuntu from waiting two minutes for a
-network.
+Ubuntu's cloud image, its root file system on a disk:
+`make ubuntu` fetches it and runs [`examples/ubuntu.sh`](examples/ubuntu.sh).
 
 A chip on a PCIe link. `examples/boot.sh nvme0` puts nvme0 behind root port
 rp0, and runs:
@@ -106,7 +123,7 @@ from JSON.
 ## Tests
 
 ```sh
-make test                  # RTL, conformance and VMM; no VM
+make test                  # RTL, both shells, conformance and VMM; no VM
 make e2e CHIP=nvme0        # boot Linux, test a chip through its driver
 make vmm-e2e               # SR-IOV, hot-plug, AER, P2P, topology, the VMM's devices
 make ubuntu-e2e            # Ubuntu's cloud image, checked by cloud-init
@@ -121,8 +138,8 @@ make vfio-e2e DEVICE=0000:01:00.0  # a host GPU through NVIDIA's driver
 | [`vmm/`](vmm) | `omega-vmm` and `omega-remote` |
 | [`crates/`](crates) | PCI, virtio and NVMe specs; the PCIe link; interrupts; VFIO |
 | [`chips/`](chips) | RTL devices: registers, SystemVerilog, tests |
-| [`ip/`](ip) | RTL shared by chips: AXI, the AXI bridge for PCIe, virtio transport |
-| [`sim/`](sim) | Verilator; the PCIe hard IP, AXI shell and root complex a chip is tested in |
+| [`ip/`](ip) | Shared by chips: AXI blocks and the core's ports, the RTL shell, virtio transport, RAM |
+| [`sim/`](sim) | The hard IP, Rust shell and root complex a chip is tested in; Verilator bindings |
 | [`servers/`](servers) | a chip, served on a PCIe link or over vfio-user |
 | [`e2e/`](e2e) | the guest's tests and their runner |
 
