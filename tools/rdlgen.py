@@ -196,36 +196,31 @@ def rust(top: AddrmapNode, ident: dict[str, int], dws: list[int], header: str) -
 
 
 def sv(chip: str, ident: dict[str, int], dws: list[int], window: int, header: str) -> str:
-    caps = "'0"
-    if dws:
-        entries = "".join(f"        {i}: 32'h{dw:08x},\n" for i, dw in enumerate(dws))
-        caps = "'{\n" + entries + "        default: '0\n      }"
-    fields = [
-        f"vendor_id:        16'h{ident['vendor_id']:04x}",
-        f"device_id:        16'h{ident['device_id']:04x}",
-        f"revision:         8'h{ident['revision']:02x}",
-        f"class_code:       24'h{ident['class_code']:06x}",
-        f"subsys_vendor_id: 16'h{ident['subsys_vendor_id']:04x}",
-        f"subsys_id:        16'h{ident['subsys_id']:04x}",
-        f"bar0_size_log2:   6'd{ident['bar0_size'].bit_length() - 1}",
-        f"bar2_size_log2:   6'd{max(ident['bar2_size'].bit_length() - 1, 0)}",
-        f"msix_vectors:     6'd{ident['msix_vectors']}",
-        f"msix_offset:      32'h{ident['msix_offset']:08x}",
-        f"window_dw:        6'h{window:02x}",
-        f"total_vfs:        3'd{ident['total_vfs']}",
-        f"vf_device_id:     16'h{ident['vf_device_id']:04x}",
-        f"ats:              1'b{ident['ats']}",
-        f"caps:             {caps}",
+    lines = [
+        f"// {header}",
+        f"package {chip}_id_pkg;",
+        f"  localparam logic [15:0] VENDOR_ID        = 16'h{ident['vendor_id']:04x};",
+        f"  localparam logic [15:0] SUBSYS_VENDOR_ID = 16'h{ident['subsys_vendor_id']:04x};",
+        f"  localparam int          BAR0_W           = {ident['bar0_size'].bit_length() - 1};",
+        f"  localparam int          BAR2_W           = {max(ident['bar2_size'].bit_length() - 1, 0)};  // 0: none",
+        f"  localparam int          MSIX_VECTORS     = {ident['msix_vectors']};",
+        f"  localparam int          TOTAL_VFS        = {ident['total_vfs']};",
+        f"  localparam bit          ATS              = 1'b{ident['ats']};",
     ]
-    body = ",\n".join(f"      {f}" for f in fields)
-    return (
-        f"// {header}\n"
-        f"package {chip}_id_pkg;\n"
-        "  localparam pcie_ep_pkg::ep_cfg_t PCIE_CFG = '{\n"
-        f"{body}\n"
-        "  };\n"
-        "endpackage\n"
-    )
+    if dws:
+        entries = ",\n".join(f"      32'h{dw:08x}" for dw in dws)
+        lines += [
+            "",
+            "  // The chip's capabilities, from config DW CAPS_DW, which it serves on",
+            "  // cfg_ext; a virtio_pci_cfg_cap at WINDOW_DW.",
+            f"  localparam int CAPS_DW   = 'h{CAPS // 4:02x};",
+            f"  localparam int CAPS_DWS  = {len(dws)};",
+            f"  localparam int WINDOW_DW = 'h{window:02x};",
+            "  localparam logic [31:0] CAPS[CAPS_DWS] = '{",
+            entries,
+            "  };",
+        ]
+    return "\n".join(lines + ["endpackage", ""])
 
 
 def c(chip: str, ident: dict[str, int], header: str) -> str:
@@ -245,7 +240,7 @@ def main() -> None:
     ap.add_argument("rdl", type=Path, help="the chip's <chip>.rdl")
     ap.add_argument("-I", dest="incdirs", action="append", default=[], help="include directory")
     ap.add_argument("--rust", type=Path, help="register offsets, resets, field masks and IDENTITY")
-    ap.add_argument("--sv", type=Path, help="package <chip>_id_pkg with the pcie_ep PCIE_CFG")
+    ap.add_argument("--sv", type=Path, help="package <chip>_id_pkg with the PCIe parameters RTL uses")
     ap.add_argument("--c", type=Path, help="<CHIP>_PCI_* identity defines for the driver")
     args = ap.parse_args()
 

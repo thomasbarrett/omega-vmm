@@ -4,7 +4,7 @@ name: omega:chip:nvme0
 filesets:
   rtl:
     depend:
-      - omega:ip:pcie_ep
+      - omega:ip:axi
       - omega:ip:spram
     files:
       - rtl/gen/nvme0_id_pkg.sv
@@ -14,13 +14,13 @@ filesets:
       - rtl/nvme0_identify.sv
       - rtl/nvme0_ctrl.sv
       - rtl/nvme0_cmb.sv
-      - rtl/nvme0_top.sv
+      - rtl/nvme0.sv
     file_type: systemVerilogSource
 
 targets:
   default: &default
     filesets: [rtl]
-    toplevel: nvme0_top
+    toplevel: nvme0
 
   lint:
     <<: *default

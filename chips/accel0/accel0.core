@@ -4,18 +4,18 @@ name: omega:chip:accel0
 filesets:
   rtl:
     depend:
-      - omega:ip:pcie_ep
+      - omega:ip:axi
     files:
       - rtl/gen/accel0_id_pkg.sv
       - rtl/gen/accel0_regs_pkg.sv
       - rtl/gen/accel0_regs.sv
-      - rtl/accel0_top.sv
+      - rtl/accel0.sv
     file_type: systemVerilogSource
 
 targets:
   default: &default
     filesets: [rtl]
-    toplevel: accel0_top
+    toplevel: accel0
 
   lint:
     <<: *default

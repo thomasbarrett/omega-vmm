@@ -47,6 +47,10 @@ Express fabric:
   own configuration space, BARs and MSI-X table, as hardware does.
 - **RTL devices**: SystemVerilog chips, run in Verilator and served on a
   PCIe link or over vfio-user, which Linux drives with its own drivers.
+  A chip's core has only AXI ports, as an AWS F2 custom logic does: BAR0
+  on AXI4-Lite, BAR2 and DMA on AXI4, and MSI-X. A shell bridges them to
+  the PCIe hard IP's AXI4-Stream interface (AMD PG213): in Rust, which
+  also takes devices written in Rust, or `pcie_axi_bridge` in RTL.
 
 | Chip | |
 | --- | --- |
@@ -115,8 +119,8 @@ make vfio-e2e DEVICE=0000:01:00.0  # a host GPU through NVIDIA's driver
 | [`vmm/`](vmm) | `omega-vmm` and `omega-remote` |
 | [`crates/`](crates) | PCI, virtio and NVMe specs; the PCIe link; interrupts; VFIO |
 | [`chips/`](chips) | RTL devices: registers, SystemVerilog, tests |
-| [`ip/`](ip) | RTL shared by chips: PCIe endpoint, virtio transport |
-| [`sim/`](sim) | Verilator, and the root complex a chip is tested in |
+| [`ip/`](ip) | RTL shared by chips: AXI, the AXI bridge for PCIe, virtio transport |
+| [`sim/`](sim) | Verilator; the PCIe hard IP, AXI shell and root complex a chip is tested in |
 | [`servers/`](servers) | a chip, served on a PCIe link or over vfio-user |
 | [`e2e/`](e2e) | the guest's tests and their runner |
 

@@ -5,6 +5,7 @@ filesets:
   rtl:
     depend:
       - omega:ip:spram
+      - omega:ip:axi
       - omega:ip:virtio_pci
     files:
       - rtl/gen/virtio_blk0_id_pkg.sv
@@ -12,13 +13,13 @@ filesets:
       - rtl/gen/virtio_blk0_regs.sv
       - rtl/virtio_blk0_pkg.sv
       - rtl/virtio_blk0_req.sv
-      - rtl/virtio_blk0_top.sv
+      - rtl/virtio_blk0.sv
     file_type: systemVerilogSource
 
 targets:
   default: &default
     filesets: [rtl]
-    toplevel: virtio_blk0_top
+    toplevel: virtio_blk0
 
   lint:
     <<: *default
