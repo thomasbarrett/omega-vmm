@@ -56,10 +56,33 @@ Express fabric:
 ```sh
 sudo apt install $(cat apt-requirements.txt)    # and rustup, uv
 make all
-examples/boot.sh nvme0    # a guest with nvme0 behind root port rp0
 ```
 
-`boot.sh` runs:
+## Run
+
+A kernel and an initramfs, the guest's whole root file system in memory:
+
+```sh
+omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio
+```
+
+Ubuntu's cloud image, its root file system on a disk. `make ubuntu` fetches
+the image with its kernel and initrd, makes a cloud-init seed that sets the
+password to `ubuntu`, and runs:
+
+```sh
+omega-vmm --kernel build/cloudimg/vmlinuz --initramfs build/cloudimg/initrd \
+    --cpus 2 --memory 2G \
+    --cmdline "console=ttyS0 root=LABEL=cloudimg-rootfs ro systemd.mask=systemd-networkd-wait-online.service" \
+    --root-port id=rp0 --root-port id=rp1 \
+    --disk path=disk.raw,bus=rp0 --disk path=seed.img,readonly=on,bus=rp1
+```
+
+Without a NIC, the mask keeps Ubuntu from waiting two minutes for a
+network.
+
+A chip on a PCIe link. `examples/boot.sh nvme0` puts nvme0 behind root port
+rp0, and runs:
 
 ```sh
 omega-nvme0 --pcie-link unix:/tmp/nvme0.sock &
@@ -67,7 +90,8 @@ omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
     --root-port id=rp0,iommu=on --pcie-link addr=unix:/tmp/nvme0.sock,bus=rp0
 ```
 
-[`examples/`](examples) also has SR-IOV, hot-plug and a VM from JSON.
+Ctrl-A x quits. [`examples/`](examples) also has SR-IOV, hot-plug and a VM
+from JSON.
 
 ## Tests
 
@@ -75,6 +99,7 @@ omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
 make test                  # RTL, conformance and VMM; no VM
 make e2e CHIP=nvme0        # boot Linux, test a chip through its driver
 make vmm-e2e               # SR-IOV, hot-plug, AER, topology, the VMM's devices
+make ubuntu-e2e            # Ubuntu's cloud image, checked by cloud-init
 sudo tools/vfio-bind.sh 0000:01:00.0
 make vfio-e2e DEVICE=0000:01:00.0  # a host GPU through NVIDIA's driver
 ```
