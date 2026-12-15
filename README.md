@@ -32,6 +32,9 @@ Express fabric:
 
 - **Hierarchy**: root ports and switches, each port a native hot-plug
   slot that `omega-remote plug` and `unplug` fill and empty.
+- **Errors**: Advanced Error Reporting in every port. A device server
+  that dies is a surprise removal and a Surprise Down error, and
+  `omega-remote inject-error` has a port detect any error it could.
 - **SR-IOV**: ARI and ACS, with VFs the guest's own driver enables.
 - **IOMMU**: virtio-iommu for the devices below each root port with
   `iommu=on`.
@@ -71,7 +74,7 @@ omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
 ```sh
 make test                  # RTL, conformance and VMM; no VM
 make e2e CHIP=nvme0        # boot Linux, test a chip through its driver
-make vmm-e2e               # SR-IOV, hot-plug, topology, the VMM's devices
+make vmm-e2e               # SR-IOV, hot-plug, AER, topology, the VMM's devices
 sudo tools/vfio-bind.sh 0000:01:00.0
 make vfio-e2e DEVICE=0000:01:00.0  # a host GPU through NVIDIA's driver
 ```
