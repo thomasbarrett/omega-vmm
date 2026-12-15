@@ -16,7 +16,7 @@ use pcie_link::{Message, Stream};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use vfio_bindings::bindings::vfio::VFIO_PCI_CONFIG_REGION_INDEX as CONFIG;
-use vfio_cdev::Access as Dma;
+use vfio_function::DmaMapFlags;
 
 pub(crate) fn serve(stream: Stream, f: Function) -> Result<()> {
     let mut rx = stream.try_clone()?;
@@ -99,15 +99,13 @@ impl Endpoint {
                 self.send(&Message::Reset)?;
             }
             Message::Map(m) if m.function == 0 => {
-                let access = match (m.read, m.write) {
-                    (true, false) => Dma::Read,
-                    (false, true) => Dma::Write,
-                    _ => Dma::ReadWrite,
-                };
-                let mapped = self
-                    .f
-                    .ioas()
-                    .map_file(m.iova, &m.memory, m.offset, m.len, access);
+                let mut flags = DmaMapFlags::empty();
+                flags.set(DmaMapFlags::READ, m.read);
+                flags.set(DmaMapFlags::WRITE, m.write);
+                if flags.is_empty() {
+                    flags = DmaMapFlags::READ | DmaMapFlags::WRITE;
+                }
+                let mapped = (self.f.0).map_file(m.iova, &m.memory, m.offset, m.len, flags);
                 if let Err(e) = mapped {
                     warn!("DMA map {:#x}+{:#x}: {e}", m.iova, m.len);
                 }
@@ -115,7 +113,7 @@ impl Endpoint {
             Message::Map(m) => warn!("DMA map for function {}", m.function),
             Message::Unmap(u) => {
                 if u.function == 0
-                    && let Err(e) = self.f.ioas().unmap(u.iova, u.len)
+                    && let Err(e) = self.f.0.unmap(u.iova, u.len)
                 {
                     warn!("DMA unmap {:#x}+{:#x}: {e}", u.iova, u.len);
                 }
@@ -190,13 +188,8 @@ impl Endpoint {
         }
         let (at, n) = bytes(be);
         let b = data.to_le_bytes();
-        let written = self
-            .f
-            .dev()
-            .write(CONFIG, u64::from(reg) + at as u64, &b[at..at + n]);
-        if let Err(e) = written {
-            warn!("config write at {reg:#x}: {e}");
-        }
+        let offset = u64::from(reg) + at as u64;
+        self.f.dev().region_write(CONFIG, &b[at..at + n], offset);
         if let spec::COMMAND | spec::BAR0..=spec::BAR5 = reg {
             self.place_bars();
         }
@@ -224,7 +217,7 @@ impl Endpoint {
                 base |= u64::from(f.config_u32(reg + 4)) << 32;
                 upper_half = true;
             }
-            let size = f.dev().region(i).size;
+            let size = f.dev().get_region_size(i);
             if on && base != 0 && size != 0 {
                 *bar = Some((base, size));
             }
@@ -245,23 +238,16 @@ impl Endpoint {
             return true;
         }
         let index = bar as u32;
-        let done = match access {
-            Access::Read(data) => self.f.dev().read(index, off, data),
-            Access::Write(data) => self.f.dev().write(index, off, data),
-        };
-        if let Err(e) = done {
-            warn!("BAR{bar} at {off:#x}: {e}");
+        match access {
+            Access::Read(data) => self.f.dev().region_read(index, data, off),
+            Access::Write(data) => self.f.dev().region_write(index, data, off),
         }
         true
     }
 
     fn reset(&mut self) {
         self.irqs.reset(&mut self.f);
-        match self.f.dev().reset() {
-            Ok(true) => {}
-            Ok(false) => warn!("the function cannot be reset alone"),
-            Err(e) => warn!("{e}"),
-        }
+        self.f.dev().reset();
         self.place_bars();
     }
 }

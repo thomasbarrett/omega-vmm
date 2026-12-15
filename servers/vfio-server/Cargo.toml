@@ -17,7 +17,7 @@ pci-irq.workspace = true
 pci-spec.workspace = true
 pcie-link.workspace = true
 vfio-bindings.workspace = true
-vfio-cdev.workspace = true
+vfio-function.workspace = true
 vfio_user.workspace = true
 
 [lints]

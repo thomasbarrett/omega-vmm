@@ -8,14 +8,14 @@ mod vfio_user;
 
 use anyhow::{Context, Result, bail};
 use clap::{ArgGroup, Parser};
-use log::{info, warn};
+use log::info;
 use pci_irq::eventfd_irqs::{self, Kind};
 use pcie_link::Addr;
 use std::io;
 use std::os::fd::BorrowedFd;
 use std::path::PathBuf;
 use vfio_bindings::bindings::vfio::{VFIO_PCI_MSI_IRQ_INDEX, VFIO_PCI_MSIX_IRQ_INDEX};
-use vfio_cdev::{Device, Ioas};
+use vfio_function::VfioDevice;
 
 #[derive(Parser)]
 #[command(
@@ -37,24 +37,15 @@ struct Args {
 
 /// The function, as this server serves it.
 #[derive(Debug)]
-struct Function(vfio_cdev::Function);
+struct Function(vfio_function::Function);
 
 impl Function {
-    const fn dev(&self) -> &Device {
+    const fn dev(&self) -> &VfioDevice {
         self.0.device()
     }
 
-    const fn ioas(&self) -> &Ioas {
-        self.0.ioas()
-    }
-
-    /// The DW of configuration space at `reg`; all ones if it cannot be
-    /// read.
     fn config_u32(&self, reg: u16) -> u32 {
-        self.0.config_u32(reg).unwrap_or_else(|e| {
-            warn!("config read at {reg:#x}: {e}");
-            !0
-        })
+        self.0.config_u32(reg)
     }
 }
 
@@ -68,7 +59,7 @@ impl eventfd_irqs::Function for Function {
             Kind::Msi => VFIO_PCI_MSI_IRQ_INDEX,
             Kind::Msix => VFIO_PCI_MSIX_IRQ_INDEX,
         };
-        self.dev().set_irqs(index, fds).map_err(io::Error::other)
+        self.0.set_irqs(index, fds).map_err(io::Error::other)
     }
 }
 
@@ -79,7 +70,7 @@ fn main() -> Result<()> {
         bail!("a host device shares guest memory, which needs a unix: link");
     }
     let sysfs = PathBuf::from("/sys/bus/pci/devices").join(&args.device);
-    let f = Function(vfio_cdev::Function::open(&sysfs).context(args.device.clone())?);
+    let f = Function(vfio_function::Function::open(&sysfs).context(args.device.clone())?);
     if let Some(addr) = args.tlp {
         let listener = addr.listen().with_context(|| addr.to_string())?;
         info!("{}: listening on {addr}", args.device);
