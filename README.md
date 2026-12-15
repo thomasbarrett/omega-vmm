@@ -6,7 +6,7 @@ A KVM virtual machine monitor for devices written in SystemVerilog.
 
 The guest sees a PCI Express fabric: root ports, switches, hot-plug slots,
 SR-IOV, ACS and an IOMMU. A simulated device, Rust or Verilated RTL, runs
-in its own process, attached to a port by a TLP link over a Unix socket
+in its own process, attached to a port by a PCIe link over a Unix socket
 or TCP, or by vfio-user; a host PCI function is attached through VFIO.
 Linux drives each with its own unmodified driver.
 
@@ -19,9 +19,9 @@ examples/boot.sh nvme0
 In short, `boot.sh` runs:
 
 ```sh
-omega-nvme0 --tlp unix:/tmp/nvme0.sock &
+omega-nvme0 --pcie-link unix:/tmp/nvme0.sock &
 omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
-    --root-port id=rp0,iommu=on --tlp addr=unix:/tmp/nvme0.sock,bus=rp0
+    --root-port id=rp0,iommu=on --pcie-link addr=unix:/tmp/nvme0.sock,bus=rp0
 ```
 
 ## Devices
@@ -54,7 +54,7 @@ make vfio-e2e DEVICE=0000:01:00.0  # a host GPU through NVIDIA's driver
 | [`sim/`](sim) | Verilator, and the root complex a chip is tested in |
 | [`servers/`](servers) | a chip, served on a link or over vfio-user |
 | [`vmm/`](vmm) | `omega-vmm` and `omega-remote` |
-| [`crates/`](crates) | PCI, virtio and NVMe specs; the TLP link; interrupts; VFIO |
+| [`crates/`](crates) | PCI, virtio and NVMe specs; the PCIe link; interrupts; VFIO |
 | [`e2e/`](e2e) | the guest's tests and their runner |
 | [`examples/`](examples) | SR-IOV, hot-plug, a VM from JSON |
 
