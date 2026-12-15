@@ -10,6 +10,7 @@ module pcie_ep_tb
         subsys_vendor_id: 16'h1234,
         subsys_id:        16'h0001,
         bar0_size_log2:   6'd16,
+        bar2_size_log2:   6'd16,
         msix_vectors:     6'd4,
         msix_offset:      32'h0000_e000,
         window_dw:        '0,
@@ -46,6 +47,14 @@ module pcie_ep_tb
     input  logic [31:0]                   app_rd_data,
     input  logic                          app_wr_ack,
     input  logic                          app_wr_err,
+
+    output logic        mem_req,
+    output logic        mem_we,
+    output logic [31:0] mem_addr,
+    output logic [31:0] mem_wr_data,
+    output logic [31:0] mem_wr_biten,
+    input  logic        mem_ack,
+    input  logic [31:0] mem_rd_data,
 
     input  logic        rq_valid,
     output logic        rq_ready,

@@ -28,6 +28,7 @@ module pcie_cfg_space
 
     output logic               mem_en,
     output logic [31:0]        bar0,
+    output logic [63:0]        bar2,
     output logic [MAX_FNS-1:0] fn_present,
     output logic [MAX_FNS-1:0] fn_active,
     output logic [MAX_FNS-1:0] bus_master,
@@ -48,6 +49,8 @@ module pcie_cfg_space
 
   localparam logic [31:0] COMMAND_RW    = 32'h0000_0546;  // mem, bus master, parity, SERR#, INTx disable
   localparam logic [31:0] BAR0_RW       = ~((32'd1 << CFG.bar0_size_log2) - 32'd1);
+  localparam bit          HAS_BAR2      = CFG.bar2_size_log2 != '0;
+  localparam logic [63:0] BAR2_RW       = HAS_BAR2 ? ~((64'd1 << CFG.bar2_size_log2) - 64'd1) : '0;
   localparam logic [31:0] DEVCTL_RW     = 32'h0000_79ff;  // not phantom functions, aux power, FLR
   localparam logic [31:0] LINKCTL_RW    = 32'h0000_00cb;  // ASPM, RCB, common clock, ext sync
   localparam logic [31:0] SRIOV_CTL_RW  = 32'h0000_0019;  // VF Enable, VF MSE, ARI Capable Hierarchy
@@ -67,7 +70,8 @@ module pcie_cfg_space
   localparam logic [9:0] R_WIN_DATA = 10'(CFG.window_dw) + 10'd4;
 
   localparam logic [9:0] R_ID = 10'd0, R_CMD = 10'd1, R_CLASS = 10'd2, R_HDR = 10'd3,
-                         R_BAR0 = 10'd4, R_SUBSYS = 10'd11, R_CAPPTR = 10'd13, R_INT = 10'd15;
+                         R_BAR0 = 10'd4, R_BAR2 = 10'd6, R_BAR3 = 10'd7, R_SUBSYS = 10'd11,
+                         R_CAPPTR = 10'd13, R_INT = 10'd15;
   localparam logic [9:0] R_PCIE     = 10'h10;
   localparam logic [9:0] R_DEVCAP   = 10'h11;
   localparam logic [9:0] R_DEVCTL   = 10'h12;
@@ -94,6 +98,7 @@ module pcie_cfg_space
 
   logic        pf, pf_we;
   logic [31:0] command_q, bar0_q;
+  logic [63:0] bar2_q;
   logic [31:0] devctl_q, linkctl_q;
   logic [7:0]  cacheline_q, intline_q;
   logic [7:0]  win_bar_q;
@@ -110,6 +115,7 @@ module pcie_cfg_space
       command_q   <= '0;
       cacheline_q <= '0;
       bar0_q      <= '0;
+      bar2_q      <= '0;
       intline_q   <= '0;
       devctl_q    <= 32'h0000_2810;  // MRRS 512B, no snoop, relaxed ordering
       linkctl_q   <= '0;
@@ -123,6 +129,8 @@ module pcie_cfg_space
         R_CMD:      command_q   <= wr_merge(command_q, wdata, be, COMMAND_RW);
         R_HDR:      if (be[0]) cacheline_q <= wdata[7:0];
         R_BAR0:     bar0_q      <= wr_merge(bar0_q, wdata, be, BAR0_RW);
+        R_BAR2:     bar2_q[31:0]  <= wr_merge(bar2_q[31:0], wdata, be, BAR2_RW[31:0]);
+        R_BAR3:     bar2_q[63:32] <= wr_merge(bar2_q[63:32], wdata, be, BAR2_RW[63:32]);
         R_INT:      if (be[0]) intline_q   <= wdata[7:0];
         R_DEVCTL:   devctl_q    <= wr_merge(devctl_q, wdata, be, DEVCTL_RW);
         R_LINKCTL:  linkctl_q   <= wr_merge(linkctl_q, wdata, be, LINKCTL_RW);
@@ -210,6 +218,8 @@ module pcie_cfg_space
       R_CLASS:    rdata = {CFG.class_code, CFG.revision};
       R_HDR:      rdata = {24'h0, cacheline_q};        // header type 0, single function
       R_BAR0:     rdata = bar0_q;                      // [3:0] = 0: 32-bit memory BAR
+      R_BAR2:     rdata = HAS_BAR2 ? bar2_q[31:0] | 32'hc : '0;  // 64-bit, prefetchable
+      R_BAR3:     rdata = bar2_q[63:32];
       R_SUBSYS:   rdata = {CFG.subsys_id, CFG.subsys_vendor_id};
       R_CAPPTR:   rdata = 32'h0000_0040;
       R_INT:      rdata = {24'h0, intline_q};          // interrupt pin 0: none
@@ -262,7 +272,7 @@ module pcie_cfg_space
       case (addr)
         R_ID:     rdata = '1;
         R_CMD:    rdata = {16'h0010, 13'h0, bme_q[fn], 2'b00};
-        R_HDR, R_BAR0, R_INT, R_DEVCTL: rdata = '0;
+        R_HDR, R_BAR0, R_BAR2, R_BAR3, R_INT, R_DEVCTL: rdata = '0;
         R_DEVCAP: rdata = 32'h1000_8000;  // and FLR
         default: ;
       endcase
@@ -271,6 +281,7 @@ module pcie_cfg_space
 
   assign mem_en  = command_q[1];
   assign bar0    = bar0_q;
+  assign bar2    = bar2_q;
   assign vf_mse  = vf_en && sriov_ctl_q[3];
   assign vf_bar0 = vf_bar0_q;
   assign msix_en   = msix_en_q;

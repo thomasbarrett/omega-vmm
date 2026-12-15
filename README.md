@@ -36,6 +36,9 @@ Express fabric:
   that dies is a surprise removal and a Surprise Down error, and
   `omega-remote inject-error` has a port detect any error it could.
 - **SR-IOV**: ARI and ACS, with VFs the guest's own driver enables.
+- **Peer-to-peer**: TLPs route as in PCI Express: by address and ACS
+  through switches, by Requester ID back, and through the Root Complex
+  and its IOMMU. nvme0's Controller Memory Buffer is Linux's p2pmem.
 - **IOMMU**: virtio-iommu, or with `--iommu intel` a VT-d remapping
   unit, for the devices below each root port with `iommu=on`. Under
   VT-d, a device on a PCIe link may use Address Translation Services.
@@ -47,7 +50,7 @@ Express fabric:
 
 | Chip | |
 | --- | --- |
-| `nvme0` | NVMe 1.2 controller, 2 VFs, ATS |
+| `nvme0` | NVMe 1.2 controller, 2 VFs, ATS, a 2 MiB CMB |
 | `virtio_net0` | virtio-net on a host tap |
 | `virtio_blk0` | virtio-blk on on-chip RAM |
 | `accel0` | SR-IOV accelerator, [out-of-tree driver](drivers/accel) |
@@ -99,7 +102,7 @@ from JSON.
 ```sh
 make test                  # RTL, conformance and VMM; no VM
 make e2e CHIP=nvme0        # boot Linux, test a chip through its driver
-make vmm-e2e               # SR-IOV, hot-plug, AER, topology, the VMM's devices
+make vmm-e2e               # SR-IOV, hot-plug, AER, P2P, topology, the VMM's devices
 make ubuntu-e2e            # Ubuntu's cloud image, checked by cloud-init
 sudo tools/vfio-bind.sh 0000:01:00.0
 make vfio-e2e DEVICE=0000:01:00.0  # a host GPU through NVIDIA's driver

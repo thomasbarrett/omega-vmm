@@ -24,6 +24,7 @@ package pcie_ep_pkg;
     logic [15:0] subsys_vendor_id;
     logic [15:0] subsys_id;
     logic [5:0]  bar0_size_log2;
+    logic [5:0]  bar2_size_log2;  // 0: none; a 64-bit prefetchable BAR of the PF
     logic [5:0]  msix_vectors;   // 0: no MSI-X capability
     logic [31:0] msix_offset;    // BAR0 offset of the 4 KiB MSI-X page
     logic [5:0]  window_dw;      // config DW of a virtio_pci_cfg_cap among caps; 0: none
@@ -35,9 +36,9 @@ package pcie_ep_pkg;
 
   localparam logic [11:0] MSIX_PBA = 12'h800;
 
-  // The longest MRd or MWr the endpoint completes: 32 bytes, a CPU's
-  // widest access.
-  localparam int MEM_MAX_DW = 8;
+  // Max_Payload_Size, 128 bytes: the longest MWr the endpoint takes, and the
+  // most data in one of its completions.
+  localparam int MPS_DW = 32;
 
   localparam logic [2:0] FMT_3DW_NODATA = 3'b000;
   localparam logic [2:0] FMT_3DW_DATA   = 3'b010;

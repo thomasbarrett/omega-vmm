@@ -16,6 +16,7 @@ IDENTITY = {
     "subsys_vendor_id": 16,
     "subsys_id": 16,
     "bar0_size": 32,
+    "bar2_size": 64,
     "msix_vectors": 6,
     "msix_offset": 32,
     "total_vfs": 3,
@@ -48,7 +49,8 @@ def identity(top: AddrmapNode) -> dict[str, int]:
     for name, width in IDENTITY.items():
         value = top.get_property(f"pci_{name}", default=None)
         if value is None:
-            value = {"total_vfs": 0, "vf_device_id": ident.get("device_id"), "ats": 0}.get(name)
+            defaults = {"bar2_size": 0, "total_vfs": 0, "ats": 0}
+            value = defaults.get(name, ident.get("device_id") if name == "vf_device_id" else None)
         if not isinstance(value, int):
             sys.exit(f"{top.inst_name}: pci_{name} is not set")
         if value >= 1 << width:
@@ -57,6 +59,9 @@ def identity(top: AddrmapNode) -> dict[str, int]:
     size = ident["bar0_size"]
     if size < 0x1000 or size & (size - 1):
         sys.exit(f"{top.inst_name}: pci_bar0_size = {size:#x} is not a power of two >= 4 KiB")
+    bar2 = ident["bar2_size"]
+    if bar2 and (bar2 < 0x1000 or bar2 & (bar2 - 1)):
+        sys.exit(f"{top.inst_name}: pci_bar2_size = {bar2:#x} is not a power of two >= 4 KiB")
     if top.size > size:
         sys.exit(f"{top.inst_name}: registers ({top.size:#x} bytes) exceed BAR0 ({size:#x})")
     vectors, offset = ident["msix_vectors"], ident["msix_offset"]
@@ -203,6 +208,7 @@ def sv(chip: str, ident: dict[str, int], dws: list[int], window: int, header: st
         f"subsys_vendor_id: 16'h{ident['subsys_vendor_id']:04x}",
         f"subsys_id:        16'h{ident['subsys_id']:04x}",
         f"bar0_size_log2:   6'd{ident['bar0_size'].bit_length() - 1}",
+        f"bar2_size_log2:   6'd{max(ident['bar2_size'].bit_length() - 1, 0)}",
         f"msix_vectors:     6'd{ident['msix_vectors']}",
         f"msix_offset:      32'h{ident['msix_offset']:08x}",
         f"window_dw:        6'h{window:02x}",

@@ -53,6 +53,13 @@ module accel0_top (
       .app_wr_ack   (app_wr_ack),
       .app_wr_err   (app_wr_err),
       /* verilator lint_off PINCONNECTEMPTY */
+      .mem_req      (),
+      .mem_we       (),
+      .mem_addr     (),
+      .mem_wr_data  (),
+      .mem_wr_biten (),
+      .mem_ack      (1'b0),
+      .mem_rd_data  ('0),
       .rq_valid     (1'b0),
       .rq_ready     (),
       .rq_fn        ('0),

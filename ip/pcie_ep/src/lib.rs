@@ -29,6 +29,7 @@ pub const IDENTITY: Identity = Identity {
     subsys_vendor_id: 0x1234,
     subsys_id: 0x0001,
     bar0_size: 1 << 16,
+    bar2_size: 1 << 16,
     msix_vectors: 4,
     msix_offset: 0xe000,
     total_vfs: 2,
@@ -77,6 +78,8 @@ pub enum Dma {
 #[derive(Debug)]
 pub struct App {
     pub mem: Vec<u32>,
+    /// BAR2, which answers each access at once.
+    pub bar2: Vec<u32>,
     pub latency: u32,
     pub err: bool,
     pub requests: Vec<AppReq>,
@@ -96,10 +99,29 @@ pub struct App {
     pub vectors: [u8; 8],
 }
 
+impl App {
+    /// Answers the endpoint's access to BAR2, if it asks for one.
+    fn bar2(&mut self, m: &mut PcieEpTb) -> bool {
+        m.mem_ack = m.mem_req;
+        m.mem_rd_data = 0;
+        if m.mem_req {
+            let dw = m.mem_addr as usize / 4;
+            if m.mem_we {
+                let biten = m.mem_wr_biten;
+                self.bar2[dw] = self.bar2[dw] & !biten | m.mem_wr_data & biten;
+            } else {
+                m.mem_rd_data = self.bar2[dw];
+            }
+        }
+        m.mem_req
+    }
+}
+
 impl Default for App {
     fn default() -> Self {
         Self {
             mem: vec![0; IDENTITY.bar0_size as usize / 4],
+            bar2: vec![0; IDENTITY.bar2_size as usize / 4],
             latency: 0,
             err: false,
             requests: Vec::new(),
@@ -125,9 +147,9 @@ pub struct Ep {
 impl Chip for Ep {
     const IDENTITY: Identity = IDENTITY;
 
-    fn new(trace: Option<&Path>) -> Self {
+    fn new(trace: Option<&Path>, plusargs: &[&str]) -> Self {
         Self {
-            model: PcieEpTb::new(trace),
+            model: PcieEpTb::new(trace, plusargs),
             app: App::default(),
         }
     }
@@ -197,6 +219,10 @@ impl Chip for Ep {
             }
             Some((req, n)) => app.pending = Some((req, n - 1)),
             None => {}
+        }
+
+        if app.bar2(m) {
+            m.eval();
         }
 
         if m.rq_valid

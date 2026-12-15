@@ -23,6 +23,8 @@ module nvme0_top
   localparam int REGS_W = nvme0_regs_pkg::NVME0_REGS_MIN_ADDR_WIDTH;
   // A controller for each function: the PF's is primary, each VF's secondary.
   localparam int NC     = 1 + int'(CFG.total_vfs);
+  // The PF's Controller Memory Buffer is all of BAR2, in 1 MiB units.
+  localparam int CMB_W  = int'(CFG.bar2_size_log2);
 
   logic              app_req, app_req_is_wr, app_rd_ack, app_rd_err, app_wr_ack, app_wr_err;
   pcie_ep_pkg::fn_t  app_fn, fn;
@@ -32,6 +34,11 @@ module nvme0_top
   logic [pcie_ep_pkg::MAX_FNS-1:0][5:0] msix_vectors;
   logic [REGS_W-1:0] app_addr;
   logic [31:0]       app_wr_data, app_wr_biten, app_rd_data;
+  logic              cmb_req, cmb_we, cmb_ack;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic [31:0]       cmb_addr;  // past BAR2's size, and the byte lanes
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [31:0]       cmb_wdata, cmb_biten, cmb_rdata;
 
   logic        rq_valid, rq_ready, rq_we, wd_valid, wd_ready;
   logic [63:2] rq_addr;
@@ -67,6 +74,13 @@ module nvme0_top
       .app_rd_data  (app_rd_data),
       .app_wr_ack   (app_wr_ack),
       .app_wr_err   (app_wr_err),
+      .mem_req      (cmb_req),
+      .mem_we       (cmb_we),
+      .mem_addr     (cmb_addr),
+      .mem_wr_data  (cmb_wdata),
+      .mem_wr_biten (cmb_biten),
+      .mem_ack      (cmb_ack),
+      .mem_rd_data  (cmb_rdata),
       .rq_valid     (rq_valid),
       .rq_ready     (rq_ready),
       .rq_fn        (fn),
@@ -145,6 +159,15 @@ module nvme0_top
     assign asq[c]   = {hwif_out[c].ASQ_HI.ASQB.value, hwif_out[c].ASQ_LO.ASQB.value};
     assign acq[c]   = {hwif_out[c].ACQ_HI.ACQB.value, hwif_out[c].ACQ_LO.ACQB.value};
 
+    assign hwif_in[c].CMBLOC.BIR.next   = c == 0 ? 3'd2 : 3'd0;
+    assign hwif_in[c].CMBLOC.OFST.next  = '0;
+    assign hwif_in[c].CMBSZ.SQS.next    = 1'b0;
+    assign hwif_in[c].CMBSZ.CQS.next    = 1'b0;
+    assign hwif_in[c].CMBSZ.LISTS.next  = 1'b0;
+    assign hwif_in[c].CMBSZ.RDS.next    = c == 0;
+    assign hwif_in[c].CMBSZ.WDS.next    = c == 0;
+    assign hwif_in[c].CMBSZ.SZU.next    = c == 0 ? 4'd2 : 4'd0;
+    assign hwif_in[c].CMBSZ.SZ.next     = c == 0 ? 20'(1 << (CMB_W - 20)) : '0;
     assign hwif_in[c].CSTS.RDY.next  = rdy[c];
     assign hwif_in[c].CSTS.CFS.next  = cfs[c];
     assign hwif_in[c].CSTS.SHST.next = hwif_out[c].CC.SHN.value != '0 ? 2'b10 : 2'b00;
@@ -209,6 +232,20 @@ module nvme0_top
       .ram_wdata  (ram_wdata),
       .ram_rdata  (ram_rdata),
       .busy       (busy)
+  );
+
+  nvme0_cmb #(
+      .WORDS(1 << (CMB_W - 2))
+  ) u_cmb (
+      .clk  (clk),
+      .rst_n(rst_n),
+      .req  (cmb_req),
+      .we   (cmb_we),
+      .addr (cmb_addr[CMB_W-1:2]),
+      .wdata(cmb_wdata),
+      .biten(cmb_biten),
+      .ack  (cmb_ack),
+      .rdata(cmb_rdata)
   );
 
   spram #(

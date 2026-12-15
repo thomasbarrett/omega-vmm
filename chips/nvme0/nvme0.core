@@ -13,6 +13,7 @@ filesets:
       - rtl/nvme0_pkg.sv
       - rtl/nvme0_identify.sv
       - rtl/nvme0_ctrl.sv
+      - rtl/nvme0_cmb.sv
       - rtl/nvme0_top.sv
     file_type: systemVerilogSource
 

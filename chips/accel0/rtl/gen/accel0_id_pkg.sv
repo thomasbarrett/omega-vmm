@@ -8,6 +8,7 @@ package accel0_id_pkg;
       subsys_vendor_id: 16'h1234,
       subsys_id:        16'hbeef,
       bar0_size_log2:   6'd12,
+      bar2_size_log2:   6'd0,
       msix_vectors:     6'd0,
       msix_offset:      32'h00000000,
       window_dw:        6'h00,

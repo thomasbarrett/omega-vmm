@@ -76,6 +76,8 @@ module nvme0_regs (
         logic ASQ_HI;
         logic ACQ_LO;
         logic ACQ_HI;
+        logic CMBLOC;
+        logic CMBSZ;
         struct {
             logic SQTDBL;
             logic CQHDBL;
@@ -104,6 +106,8 @@ module nvme0_regs (
         decoded_reg_strb.ASQ_HI = cpuif_req_masked & (cpuif_addr == 13'h2c);
         decoded_reg_strb.ACQ_LO = cpuif_req_masked & (cpuif_addr == 13'h30);
         decoded_reg_strb.ACQ_HI = cpuif_req_masked & (cpuif_addr == 13'h34);
+        decoded_reg_strb.CMBLOC = cpuif_req_masked & (cpuif_addr == 13'h38) & !cpuif_req_is_wr;
+        decoded_reg_strb.CMBSZ = cpuif_req_masked & (cpuif_addr == 13'h3c) & !cpuif_req_is_wr;
         for(int i0=0; i0<4; i0++) begin
             decoded_reg_strb.DB[i0].SQTDBL = cpuif_req_masked & (cpuif_addr == 13'h1000 + (13)'(i0) * 13'h8) & cpuif_req_is_wr;
             decoded_reg_strb.DB[i0].CQHDBL = cpuif_req_masked & (cpuif_addr == 13'h1004 + (13)'(i0) * 13'h8) & cpuif_req_is_wr;
@@ -689,6 +693,19 @@ module nvme0_regs (
         end
         if(rd_mux_addr == 13'h34) begin
             readback_data_var[31:0] = field_storage.ACQ_HI.ACQB.value;
+        end
+        if(rd_mux_addr == 13'h38) begin
+            readback_data_var[2:0] = hwif_in.CMBLOC.BIR.next;
+            readback_data_var[31:12] = hwif_in.CMBLOC.OFST.next;
+        end
+        if(rd_mux_addr == 13'h3c) begin
+            readback_data_var[0] = hwif_in.CMBSZ.SQS.next;
+            readback_data_var[1] = hwif_in.CMBSZ.CQS.next;
+            readback_data_var[2] = hwif_in.CMBSZ.LISTS.next;
+            readback_data_var[3] = hwif_in.CMBSZ.RDS.next;
+            readback_data_var[4] = hwif_in.CMBSZ.WDS.next;
+            readback_data_var[11:8] = hwif_in.CMBSZ.SZU.next;
+            readback_data_var[31:12] = hwif_in.CMBSZ.SZ.next;
         end
         readback_data = readback_data_var;
         readback_done = decoded_req & ~decoded_req_is_wr;

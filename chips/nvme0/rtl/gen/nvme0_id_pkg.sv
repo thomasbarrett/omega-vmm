@@ -8,6 +8,7 @@ package nvme0_id_pkg;
       subsys_vendor_id: 16'h1234,
       subsys_id:        16'h0e01,
       bar0_size_log2:   6'd14,
+      bar2_size_log2:   6'd21,
       msix_vectors:     6'd4,
       msix_offset:      32'h00002000,
       window_dw:        6'h00,

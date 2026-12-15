@@ -10,6 +10,7 @@ pub const IDENTITY: pcie_sim::Identity = pcie_sim::Identity {
     subsys_vendor_id: 0x1234,
     subsys_id: 0x0e01,
     bar0_size: 0x0000_4000,
+    bar2_size: 0x0000_0000_0020_0000,
     msix_vectors: 0x04,
     msix_offset: 0x0000_2000,
     total_vfs: 0x2,
@@ -115,6 +116,41 @@ pub const ACQ_LO_ACQB_MASK: u32 = 0xffff_f000;
 /// Admin Completion Queue Base Address, high
 pub const ACQ_HI: u64 = 0x34;
 pub const ACQ_HI_RESET: u32 = 0x0000_0000;
+
+/// Controller Memory Buffer Location
+pub const CMBLOC: u64 = 0x38;
+/// Base Indicator Register: BAR2.
+pub const CMBLOC_BIR_SHIFT: u32 = 0;
+pub const CMBLOC_BIR_MASK: u32 = 0x0000_0007;
+/// Offset into the BAR, in CMBSZ.SZU units.
+pub const CMBLOC_OFST_SHIFT: u32 = 12;
+pub const CMBLOC_OFST_MASK: u32 = 0xffff_f000;
+
+/// Controller Memory Buffer Size
+///
+/// 0 for a controller without one.
+pub const CMBSZ: u64 = 0x3c;
+/// Submission Queue Support.
+pub const CMBSZ_SQS_SHIFT: u32 = 0;
+pub const CMBSZ_SQS_MASK: u32 = 0x0000_0001;
+/// Completion Queue Support.
+pub const CMBSZ_CQS_SHIFT: u32 = 1;
+pub const CMBSZ_CQS_MASK: u32 = 0x0000_0002;
+/// PRP SGL List Support.
+pub const CMBSZ_LISTS_SHIFT: u32 = 2;
+pub const CMBSZ_LISTS_MASK: u32 = 0x0000_0004;
+/// Read Data Support: data of commands that read from the host.
+pub const CMBSZ_RDS_SHIFT: u32 = 3;
+pub const CMBSZ_RDS_MASK: u32 = 0x0000_0008;
+/// Write Data Support: data of commands that write to the host.
+pub const CMBSZ_WDS_SHIFT: u32 = 4;
+pub const CMBSZ_WDS_MASK: u32 = 0x0000_0010;
+/// Size Units: 1 MiB.
+pub const CMBSZ_SZU_SHIFT: u32 = 8;
+pub const CMBSZ_SZU_MASK: u32 = 0x0000_0f00;
+/// Size, in SZU units.
+pub const CMBSZ_SZ_SHIFT: u32 = 12;
+pub const CMBSZ_SZ_MASK: u32 = 0xffff_f000;
 
 /// Submission Queue Tail Doorbell
 pub const DB_SQTDBL: u64 = 0x1000;

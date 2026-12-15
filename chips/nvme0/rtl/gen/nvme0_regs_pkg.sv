@@ -26,6 +26,57 @@ package nvme0_regs_pkg;
     } nvme0_regs__CSTS__in_t;
 
     typedef struct {
+        logic [2:0] next;
+    } nvme0_regs__CMBLOC__BIR__in_t;
+
+    typedef struct {
+        logic [19:0] next;
+    } nvme0_regs__CMBLOC__OFST__in_t;
+
+    typedef struct {
+        nvme0_regs__CMBLOC__BIR__in_t BIR;
+        nvme0_regs__CMBLOC__OFST__in_t OFST;
+    } nvme0_regs__CMBLOC__in_t;
+
+    typedef struct {
+        logic next;
+    } nvme0_regs__CMBSZ__SQS__in_t;
+
+    typedef struct {
+        logic next;
+    } nvme0_regs__CMBSZ__CQS__in_t;
+
+    typedef struct {
+        logic next;
+    } nvme0_regs__CMBSZ__LISTS__in_t;
+
+    typedef struct {
+        logic next;
+    } nvme0_regs__CMBSZ__RDS__in_t;
+
+    typedef struct {
+        logic next;
+    } nvme0_regs__CMBSZ__WDS__in_t;
+
+    typedef struct {
+        logic [3:0] next;
+    } nvme0_regs__CMBSZ__SZU__in_t;
+
+    typedef struct {
+        logic [19:0] next;
+    } nvme0_regs__CMBSZ__SZ__in_t;
+
+    typedef struct {
+        nvme0_regs__CMBSZ__SQS__in_t SQS;
+        nvme0_regs__CMBSZ__CQS__in_t CQS;
+        nvme0_regs__CMBSZ__LISTS__in_t LISTS;
+        nvme0_regs__CMBSZ__RDS__in_t RDS;
+        nvme0_regs__CMBSZ__WDS__in_t WDS;
+        nvme0_regs__CMBSZ__SZU__in_t SZU;
+        nvme0_regs__CMBSZ__SZ__in_t SZ;
+    } nvme0_regs__CMBSZ__in_t;
+
+    typedef struct {
         logic hwclr;
     } nvme0_regs__DB__SQTDBL__SQT__in_t;
 
@@ -48,6 +99,8 @@ package nvme0_regs_pkg;
 
     typedef struct {
         nvme0_regs__CSTS__in_t CSTS;
+        nvme0_regs__CMBLOC__in_t CMBLOC;
+        nvme0_regs__CMBSZ__in_t CMBSZ;
         nvme0_regs__DB__in_t DB[4];
     } nvme0_regs__in_t;
 
