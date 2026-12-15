@@ -33,7 +33,7 @@ omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
 | `virtio_net0` | virtio-net on a host tap |
 | `virtio_blk0` | virtio-blk on on-chip RAM |
 | `accel0` | SR-IOV accelerator, [out-of-tree driver](drivers/accel) |
-| VMM | 16550 serial port, virtio-net, virtio-blk, virtio-iommu, virtio-console |
+| VMM | 16550 serial port, virtio-net, virtio-blk, virtio-vsock, virtio-iommu, virtio-console |
 | host PCI function | bound to vfio-pci: `--vfio`, or `omega-vfio` on a link |
 
 ## Tests
