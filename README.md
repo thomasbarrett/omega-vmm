@@ -5,11 +5,10 @@
 A KVM virtual machine monitor for devices written in SystemVerilog.
 
 The guest sees a PCI Express fabric: root ports, switches, hot-plug slots,
-SR-IOV, ACS and an IOMMU. A device runs in its own process, attached to
-a port by a TLP link over a Unix socket or TCP, or by vfio-user; or it is
-a host PCI function the VMM opens through VFIO. A device is Rust,
-Verilated RTL or hardware, and Linux drives each with its own unmodified
-driver.
+SR-IOV, ACS and an IOMMU. A simulated device, Rust or Verilated RTL, runs
+in its own process, attached to a port by a TLP link over a Unix socket
+or TCP, or by vfio-user; a host PCI function is attached through VFIO.
+Linux drives each with its own unmodified driver.
 
 ```sh
 sudo apt install $(cat apt-requirements.txt)    # and rustup, uv
@@ -34,7 +33,7 @@ omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
 | `virtio_blk0` | virtio-blk on on-chip RAM |
 | `accel0` | SR-IOV accelerator, [out-of-tree driver](drivers/accel) |
 | VMM | 16550 serial port, virtio-net, virtio-blk, virtio-vsock, virtio-iommu, virtio-console |
-| host PCI function | bound to vfio-pci: `--vfio`, or `omega-vfio` on a link |
+| host PCI function | bound to vfio-pci: `--vfio` |
 
 ## Tests
 
@@ -53,7 +52,7 @@ make vfio-e2e DEVICE=0000:01:00.0  # a host GPU through NVIDIA's driver
 | [`chips/`](chips) | RTL devices: registers, SystemVerilog, tests |
 | [`ip/`](ip) | RTL shared by chips: PCIe endpoint, virtio transport |
 | [`sim/`](sim) | Verilator, and the root complex a chip is tested in |
-| [`servers/`](servers) | a chip, or a host PCI function (`omega-vfio`), served on a link |
+| [`servers/`](servers) | a chip, served on a link or over vfio-user |
 | [`vmm/`](vmm) | `omega-vmm` and `omega-remote` |
 | [`crates/`](crates) | PCI, virtio and NVMe specs; the TLP link; interrupts; VFIO |
 | [`e2e/`](e2e) | the guest's tests and their runner |
