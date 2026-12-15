@@ -13,6 +13,7 @@ package virtio_blk0_id_pkg;
       window_dw:        6'h35,
       total_vfs:        3'd0,
       vf_device_id:     16'h1042,
+      ats:              1'b0,
       caps:             '{
         0: 32'h0110a009,
         1: 32'h00000000,

@@ -8,10 +8,12 @@ package pcie_ep_pkg;
   localparam int CAPS_DWS = 'h40 - CAPS_DW;
 
   // With VFs, every function has an ARI capability at 0x100, and the PF an
-  // SR-IOV capability at 0x110. VF n is function n.
+  // SR-IOV capability at 0x110. VF n is function n. With ATS, every function
+  // has an ATS capability, at 0x150 with VFs and at 0x100 without.
   localparam int  MAX_FNS  = 8;
   localparam logic [9:0] ARI_DW   = 10'h40;
   localparam logic [9:0] SRIOV_DW = 10'h44;
+  localparam logic [9:0] ATS_SRIOV_DW = 10'h54;
   typedef logic [2:0] fn_t;
 
   typedef struct packed {
@@ -27,6 +29,7 @@ package pcie_ep_pkg;
     logic [5:0]  window_dw;      // config DW of a virtio_pci_cfg_cap among caps; 0: none
     logic [2:0]  total_vfs;      // 0: no SR-IOV capability
     logic [15:0] vf_device_id;
+    logic        ats;            // Address Translation Services
     logic [CAPS_DWS-1:0][31:0] caps;  // caps[0] == 0: none
   } ep_cfg_t;
 
@@ -38,10 +41,23 @@ package pcie_ep_pkg;
 
   localparam logic [2:0] FMT_3DW_NODATA = 3'b000;
   localparam logic [2:0] FMT_3DW_DATA   = 3'b010;
+  localparam logic [2:0] FMT_4DW_NODATA = 3'b001;
+  localparam logic [2:0] FMT_4DW_DATA   = 3'b011;
 
-  localparam logic [4:0] TYPE_MEM  = 5'b00000;
-  localparam logic [4:0] TYPE_CFG0 = 5'b00100;
-  localparam logic [4:0] TYPE_CPL  = 5'b01010;
+  localparam logic [4:0] TYPE_MEM    = 5'b00000;
+  localparam logic [4:0] TYPE_CFG0   = 5'b00100;
+  localparam logic [4:0] TYPE_CPL    = 5'b01010;
+  localparam logic [4:0] TYPE_MSG_ID = 5'b10010;  // routed by ID
+
+  // Address Type, DW0 [11:10] of a memory request.
+  localparam logic [1:0] AT_TRANSLATION_REQUEST = 2'b01;
+  localparam logic [1:0] AT_TRANSLATED          = 2'b10;
+
+  localparam logic [7:0] MSG_INVALIDATE_REQUEST    = 8'h01;
+  localparam logic [7:0] MSG_INVALIDATE_COMPLETION = 8'h02;
+
+  // Translation Requests take tag 1; the app's reads, tag 0.
+  localparam logic [7:0] TAG_TRANSLATION = 8'h01;
 
   localparam logic [2:0] CPL_SC = 3'b000;
   localparam logic [2:0] CPL_UR = 3'b001;

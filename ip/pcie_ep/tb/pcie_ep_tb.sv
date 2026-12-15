@@ -15,6 +15,7 @@ module pcie_ep_tb
         window_dw:        '0,
         total_vfs:        3'd2,
         vf_device_id:     16'h0e91,
+        ats:              1'b1,
         caps:             '{0: 32'h0008_9809, 1: 32'h0001_e000, 2: 32'h0008_0009,
                             3: 32'hdead_beef, default: '0}
     }

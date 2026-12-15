@@ -21,6 +21,10 @@
 // returns on rd_*, byte-swapped like app_wr_data, rd_last on the final DW;
 // rd_err ends a failed read, with rd_last and no data.
 //
+// With CFG.ats, every function has an ATS capability, and the app's requests
+// pass through its Address Translation Cache (see pcie_atc), which takes the
+// Translation Completions and Invalidate Requests to the functions.
+//
 // clkreq holds while app_clkreq is set, the app makes a request, or a TLP,
 // read or message is in progress.
 module pcie_ep
@@ -146,6 +150,7 @@ module pcie_ep
   logic               mem_en, vf_mse;
   logic [MAX_FNS-1:0] fn_present, bus_master;
   /* verilator lint_off UNUSEDSIGNAL */
+  logic [MAX_FNS-1:0] ats_en;  // without CFG.ats
   logic [MAX_FNS-1:0] msix_en, msix_mask;  // of functions past NF
   logic [31:0]        bar0, vf_bar0;
   logic [32:0]        vf_off;
@@ -230,6 +235,7 @@ module pcie_ep
       .bus_master(bus_master),
       .msix_en   (msix_en),
       .msix_mask (msix_mask),
+      .ats_en    (ats_en),
       .msix_vectors(msix_vectors),
       .vf_mse    (vf_mse),
       .vf_bar0   (vf_bar0),
@@ -360,6 +366,78 @@ module pcie_ep
 
   assign rd_done = rd_valid && rd_last;
 
+  logic        dn_valid, dn_ready, dn_translated;
+  logic [63:2] dn_addr;
+  logic             hd_valid;
+  /* verilator lint_off UNUSEDSIGNAL */
+  logic             hd_ready;  // without CFG.ats
+  /* verilator lint_on UNUSEDSIGNAL */
+  logic [3:0][31:0] hd;
+  logic [1:0]       hd_last;
+  logic             atc_busy;
+
+  if (CFG.ats) begin : g_atc
+    // The Translation Completion of the ATC's Translation Request, a CA
+    // unless it is a Cpl or a CplD of one entry; and Invalidate Requests to
+    // any of the functions.
+    logic        tr_pending, tc_for_us, tc_entry_ok, inv_for_us;
+    fn_t         tr_fn, inv_fn;
+    logic [2:0]  tc_status;
+
+    assign tc_for_us   = is_cpl && !has_prefix && !hdr_4dw && tr_pending &&
+                         rx_buf_q[2][31:16] == {my_bus_q, 5'h0, tr_fn} &&
+                         rx_buf_q[2][15:8] == TAG_TRANSLATION;
+    assign tc_entry_ok = has_data && length == 10'd2 && rx_beats_q == 4'd5;
+    assign tc_status   = cpl_ok && !tc_entry_ok ? CPL_CA : rx_buf_q[1][15:13];
+    assign inv_fn      = rx_buf_q[2][18:16];
+    assign inv_for_us  = fmt == FMT_4DW_DATA && tlp_type == TYPE_MSG_ID &&
+                         rx_buf_q[1][7:0] == MSG_INVALIDATE_REQUEST && length == 10'd2 &&
+                         rx_beats_q == 4'd6 && !rx_overflow_q &&
+                         rx_buf_q[2][31:19] == {my_bus_q, 5'h0} && fn_present[inv_fn];
+
+    pcie_atc u_atc (
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .bus          (my_bus_q),
+        .ats_en       (ats_en),
+        .bus_master   (bus_master),
+        .up_valid     (rq_valid),
+        .up_ready     (rq_ready),
+        .up_fn        (rq_fn),
+        .up_we        (rq_we),
+        .up_addr      (rq_addr),
+        .dn_valid     (dn_valid),
+        .dn_ready     (dn_ready),
+        .dn_addr      (dn_addr),
+        .dn_translated(dn_translated),
+        .hd_valid     (hd_valid),
+        .hd_ready     (hd_ready),
+        .hd           (hd),
+        .hd_last      (hd_last),
+        .tr_pending   (tr_pending),
+        .tr_fn        (tr_fn),
+        .tc_valid     (exec && tc_for_us),
+        .tc_status    (tc_status),
+        .tc_entry     ({rx_buf_q[3], rx_buf_q[4]}),
+        .inv_valid    (exec && inv_for_us),
+        .inv_fn       (inv_fn),
+        .inv_ta       (requester_id),
+        .inv_itag     (rx_buf_q[1][12:8]),
+        .inv_range    ({rx_buf_q[4], rx_buf_q[5]}),
+        .rd_pending   (rd_pending),
+        .busy         (atc_busy)
+    );
+  end else begin : g_no_atc
+    assign dn_valid      = rq_valid;
+    assign rq_ready      = dn_ready;
+    assign dn_addr       = rq_addr;
+    assign dn_translated = 1'b0;
+    assign hd_valid      = 1'b0;
+    assign hd            = '0;
+    assign hd_last       = '0;
+    assign atc_busy      = 1'b0;
+  end
+
   // Requests take tx between completions; a started TLP keeps tx until its
   // last DW.
   logic        rq_tx_valid, rq_tx_sop, rq_tx_eop, rq_tx_ready, rq_busy;
@@ -371,14 +449,19 @@ module pcie_ep
       .rst_n       (rst_n),
       .bus         (my_bus_q),
       .bus_master  (bus_master),
-      .rq_valid    (rq_valid),
-      .rq_ready    (rq_ready),
+      .rq_valid    (dn_valid),
+      .rq_ready    (dn_ready),
       .rq_fn       (rq_fn),
       .rq_we       (rq_we),
-      .rq_addr     (rq_addr),
+      .rq_addr     (dn_addr),
       .rq_len      (rq_len),
       .rq_first_be (rq_first_be),
       .rq_last_be  (rq_last_be),
+      .rq_translated(dn_translated),
+      .hd_valid    (hd_valid),
+      .hd_ready    (hd_ready),
+      .hd          (hd),
+      .hd_last     (hd_last),
       .wd_valid    (wd_valid),
       .wd_ready    (wd_ready),
       .wd_data     (wd_data),
@@ -412,7 +495,7 @@ module pcie_ep
   assign rq_tx_ready = tx_rq && tx_ready;
 
   assign clkreq = app_clkreq || rx_valid || rq_valid || msix_req ||
-                  state_q != S_RX || rq_busy || msg_valid || tx_held_q;
+                  state_q != S_RX || rq_busy || atc_busy || msg_valid || tx_held_q;
 
   always_ff @(posedge clk) begin
     if (!rst_n) begin

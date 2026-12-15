@@ -20,6 +20,7 @@ IDENTITY = {
     "msix_offset": 32,
     "total_vfs": 3,
     "vf_device_id": 16,
+    "ats": 1,
 }
 
 # Chip capabilities fill config space from CAPS to the end of its first 256 bytes.
@@ -38,17 +39,21 @@ def rust_hex(value: int, bits: int = 32) -> str:
     return f"{value:#0{2 + digits + (digits - 1) // 4}_x}"
 
 
+def rust_value(value: int, bits: int) -> str:
+    return str(bool(value)).lower() if bits == 1 else rust_hex(value, bits)
+
+
 def identity(top: AddrmapNode) -> dict[str, int]:
     ident = {}
     for name, width in IDENTITY.items():
         value = top.get_property(f"pci_{name}", default=None)
         if value is None:
-            value = {"total_vfs": 0, "vf_device_id": ident.get("device_id")}.get(name)
+            value = {"total_vfs": 0, "vf_device_id": ident.get("device_id"), "ats": 0}.get(name)
         if not isinstance(value, int):
             sys.exit(f"{top.inst_name}: pci_{name} is not set")
         if value >= 1 << width:
             sys.exit(f"{top.inst_name}: pci_{name} = {value:#x} does not fit in {width} bits")
-        ident[name] = value
+        ident[name] = int(value)
     size = ident["bar0_size"]
     if size < 0x1000 or size & (size - 1):
         sys.exit(f"{top.inst_name}: pci_bar0_size = {size:#x} is not a power of two >= 4 KiB")
@@ -159,7 +164,7 @@ def rust(top: AddrmapNode, ident: dict[str, int], dws: list[int], header: str) -
         f"pub const SIZE: u64 = {top.size:#x};\n",
         "\n",
         "pub const IDENTITY: pcie_sim::Identity = pcie_sim::Identity {\n",
-        *(f"    {name}: {rust_hex(ident[name], bits)},\n" for name, bits in IDENTITY.items()),
+        *(f"    {name}: {rust_value(ident[name], bits)},\n" for name, bits in IDENTITY.items()),
         "    caps: &[",
         *(f"\n        {rust_hex(dw)}," for dw in dws),
         "\n    ],\n" if dws else "],\n",
@@ -203,6 +208,7 @@ def sv(chip: str, ident: dict[str, int], dws: list[int], window: int, header: st
         f"window_dw:        6'h{window:02x}",
         f"total_vfs:        3'd{ident['total_vfs']}",
         f"vf_device_id:     16'h{ident['vf_device_id']:04x}",
+        f"ats:              1'b{ident['ats']}",
         f"caps:             {caps}",
     ]
     body = ",\n".join(f"      {f}" for f in fields)
@@ -218,11 +224,12 @@ def sv(chip: str, ident: dict[str, int], dws: list[int], window: int, header: st
 
 def c(chip: str, ident: dict[str, int], header: str) -> str:
     guard = f"{chip.upper()}_ID_H"
-    names = {name: f"{chip.upper()}_PCI_{name.upper()}" for name in IDENTITY}
+    names = {name: f"{chip.upper()}_PCI_{name.upper()}" for name, bits in IDENTITY.items() if bits > 1}
     width = max(map(len, names.values()))
     defines = "".join(
         f"#define {names[name]:<{width}} {hex_value(ident[name], bits)}\n"
         for name, bits in IDENTITY.items()
+        if bits > 1
     )
     return f"/* {header} */\n#ifndef {guard}\n#define {guard}\n\n{defines}\n#endif /* {guard} */\n"
 

@@ -14,6 +14,7 @@ pub const IDENTITY: pcie_sim::Identity = pcie_sim::Identity {
     msix_offset: 0x0000_1000,
     total_vfs: 0x0,
     vf_device_id: 0x1042,
+    ats: false,
     caps: &[
         0x0110_a009,
         0x0000_0000,

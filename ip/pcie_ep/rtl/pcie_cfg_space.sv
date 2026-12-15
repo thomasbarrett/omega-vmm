@@ -2,7 +2,8 @@
 // addr and we reach, one that fn_present says is there.
 //
 // A VF has the PF's identity and capabilities, but its own Bus Master
-// Enable, MSI-X control and FLR; its memory decoding is the PF's VF MSE.
+// Enable, MSI-X control, ATS Enable and FLR; its memory decoding is the PF's
+// VF MSE, and its Smallest Translation Unit the PF's.
 // fn_active drops for a VF that is not enabled, and for the cycle after an
 // FLR, which resets it.
 //
@@ -32,6 +33,7 @@ module pcie_cfg_space
     output logic [MAX_FNS-1:0] bus_master,
     output logic [MAX_FNS-1:0] msix_en,
     output logic [MAX_FNS-1:0] msix_mask,
+    output logic [MAX_FNS-1:0] ats_en,
     input  logic [MAX_FNS-1:0][5:0] msix_vectors,
     output logic               vf_mse,
     output logic [31:0]        vf_bar0,
@@ -53,6 +55,9 @@ module pcie_cfg_space
   localparam bit HAS_MSIX  = CFG.msix_vectors != 6'd0;
   localparam bit HAS_CAPS  = CFG.caps[0] != '0;
   localparam bit HAS_SRIOV = CFG.total_vfs != '0;
+  localparam bit HAS_ATS   = CFG.ats;
+  localparam logic [9:0] ATS_DW = HAS_SRIOV ? ATS_SRIOV_DW : ARI_DW;
+  localparam logic [11:0] ATS_NEXT = HAS_ATS ? {ATS_DW, 2'b00} : 12'h000;
   localparam int NF        = 1 + int'(CFG.total_vfs);
   localparam logic [7:0] CAPS_NEXT = HAS_CAPS ? 8'(CAPS_DW * 4) : 8'h00;
   localparam bit HAS_WIN = CFG.window_dw != '0;
@@ -82,6 +87,7 @@ module pcie_cfg_space
   localparam logic [9:0] R_SRIOV_PAGES = SRIOV_DW + 10'd7;
   localparam logic [9:0] R_SRIOV_PAGE  = SRIOV_DW + 10'd8;
   localparam logic [9:0] R_SRIOV_BAR0  = SRIOV_DW + 10'd9;
+  localparam logic [9:0] R_ATS_CAP     = ATS_DW + 10'd1;
 
   logic [9:0] caps_dw;
   assign caps_dw = addr - 10'(CAPS_DW);
@@ -93,7 +99,8 @@ module pcie_cfg_space
   logic [7:0]  win_bar_q;
   logic [31:0] win_off_q, win_len_q, win_data_q;
   logic [31:0] sriov_ctl_q, num_vfs_q, page_q, vf_bar0_q;
-  logic [MAX_FNS-1:0] bme_q, msix_en_q, msix_mask_q, flr_q;
+  logic [4:0]  stu_q;
+  logic [MAX_FNS-1:0] bme_q, msix_en_q, msix_mask_q, ats_en_q, flr_q;
 
   assign pf    = fn == '0;
   assign pf_we = we && pf;
@@ -110,6 +117,7 @@ module pcie_cfg_space
       num_vfs_q   <= '0;
       page_q      <= 32'd1;
       vf_bar0_q   <= '0;
+      stu_q       <= '0;
     end else if (pf_we) begin
       case (addr)
         R_CMD:      command_q   <= wr_merge(command_q, wdata, be, COMMAND_RW);
@@ -119,6 +127,7 @@ module pcie_cfg_space
         R_DEVCTL:   devctl_q    <= wr_merge(devctl_q, wdata, be, DEVCTL_RW);
         R_LINKCTL:  linkctl_q   <= wr_merge(linkctl_q, wdata, be, LINKCTL_RW);
         default: begin
+          if (HAS_ATS && addr == R_ATS_CAP && be[2]) stu_q <= wdata[20:16];
           if (HAS_SRIOV) begin
             case (addr)
               R_SRIOV_CTL:  sriov_ctl_q <= wr_merge(sriov_ctl_q, wdata, be, SRIOV_CTL_RW);
@@ -149,10 +158,12 @@ module pcie_cfg_space
         bme_q[i]       <= 1'b0;
         msix_en_q[i]   <= 1'b0;
         msix_mask_q[i] <= 1'b0;
+        ats_en_q[i]    <= 1'b0;
         flr_q[i]       <= 1'b0;
       end else if (fn_we) begin
         if (addr == R_CMD && be[0] && i != 0) bme_q[i] <= wdata[2];
         if (addr == R_MSIX && be[3] && HAS_MSIX) {msix_en_q[i], msix_mask_q[i]} <= wdata[31:30];
+        if (addr == R_ATS_CAP && be[3] && HAS_ATS) ats_en_q[i] <= wdata[31];
         if (addr == R_DEVCTL && be[1] && i != 0) flr_q[i] <= wdata[15];
       end
     end
@@ -225,9 +236,9 @@ module pcie_cfg_space
     end
     if (HAS_SRIOV) begin
       case (addr)
-        ARI_DW:        rdata = {pf ? {SRIOV_DW, 2'b00} : 12'h000, 4'h1, 16'h000e};
+        ARI_DW:        rdata = {pf ? {SRIOV_DW, 2'b00} : ATS_NEXT, 4'h1, 16'h000e};
         R_ARI_CAP:     rdata = '0;  // no next function
-        SRIOV_DW:      rdata = pf ? {12'h000, 4'h1, 16'h0010} : '0;
+        SRIOV_DW:      rdata = pf ? {ATS_NEXT, 4'h1, 16'h0010} : '0;
         R_SRIOV_CTL:   rdata = pf ? sriov_ctl_q : '0;
         R_SRIOV_VFS:   rdata = pf ? {2{16'(CFG.total_vfs)}} : '0;  // Total and Initial VFs
         R_SRIOV_NUM:   rdata = pf ? num_vfs_q : '0;
@@ -236,6 +247,14 @@ module pcie_cfg_space
         R_SRIOV_PAGES: rdata = pf ? 32'd1 : '0;                    // 4 KiB
         R_SRIOV_PAGE:  rdata = pf ? page_q : '0;
         R_SRIOV_BAR0:  rdata = pf ? vf_bar0_q : '0;
+        default: ;
+      endcase
+    end
+    if (HAS_ATS) begin
+      case (addr)
+        ATS_DW:    rdata = {12'h000, 4'h1, 16'h000f};
+        // Page Aligned Request; no invalidate flow control
+        R_ATS_CAP: rdata = {ats_en_q[fn], 10'h0, pf ? stu_q : 5'h0, 16'h0020};
         default: ;
       endcase
     end
@@ -256,5 +275,6 @@ module pcie_cfg_space
   assign vf_bar0 = vf_bar0_q;
   assign msix_en   = msix_en_q;
   assign msix_mask = msix_mask_q;
+  assign ats_en    = ats_en_q;
 
 endmodule

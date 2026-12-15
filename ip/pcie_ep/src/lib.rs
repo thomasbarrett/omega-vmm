@@ -15,6 +15,9 @@ pub const CAPS: u16 = 0x90;
 /// With VFs: ARI in every function, SR-IOV in the PF.
 pub const ARI_CAP: u16 = 0x100;
 pub const SRIOV_CAP: u16 = 0x110;
+/// With ATS: in every function, after SR-IOV if there are VFs.
+pub const ATS_CAP: u16 = 0x100;
+pub const ATS_SRIOV_CAP: u16 = 0x150;
 /// The Pending Bit Array, past the MSI-X table in the same page.
 pub const MSIX_PBA_OFFSET: u64 = 0x800;
 
@@ -30,6 +33,7 @@ pub const IDENTITY: Identity = Identity {
     msix_offset: 0xe000,
     total_vfs: 2,
     vf_device_id: 0x0e91,
+    ats: true,
     caps: &[0x0008_9809, 0x0001_e000, 0x0008_0009, 0xdead_beef],
 };
 
