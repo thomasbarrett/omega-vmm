@@ -37,7 +37,8 @@ Express fabric:
   `omega-remote inject-error` has a port detect any error it could.
 - **SR-IOV**: ARI and ACS, with VFs the guest's own driver enables.
 - **IOMMU**: virtio-iommu, or with `--iommu intel` a VT-d remapping
-  unit, for the devices below each root port with `iommu=on`.
+  unit, for the devices below each root port with `iommu=on`. Under
+  VT-d, a device on a PCIe link may use Address Translation Services.
 - **PCIe link**: a device in another process, or on another host,
   exchanging TLPs with its port over a Unix socket or TCP. It keeps its
   own configuration space, BARs and MSI-X table, as hardware does.
@@ -46,7 +47,7 @@ Express fabric:
 
 | Chip | |
 | --- | --- |
-| `nvme0` | NVMe 1.2 controller, 2 VFs |
+| `nvme0` | NVMe 1.2 controller, 2 VFs, ATS |
 | `virtio_net0` | virtio-net on a host tap |
 | `virtio_blk0` | virtio-blk on on-chip RAM |
 | `accel0` | SR-IOV accelerator, [out-of-tree driver](drivers/accel) |

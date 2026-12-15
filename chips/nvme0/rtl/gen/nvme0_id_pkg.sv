@@ -13,7 +13,7 @@ package nvme0_id_pkg;
       window_dw:        6'h00,
       total_vfs:        3'd2,
       vf_device_id:     16'h0e11,
-      ats:              1'b0,
+      ats:              1'b1,
       caps:             '0
   };
 endpackage
