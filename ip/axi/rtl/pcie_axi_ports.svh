@@ -1,13 +1,21 @@
 // The ports of a chip's core on a PCIe shell (pcie_axi_bridge, or
-// pcie_sim's in Rust), for
-// parameters BAR0_W and BAR2_W, each function's bit or field n for
-// function n, the PF then its VFs: BAR0 on the AXI4-Lite slave s_axil_*, at
-// {function, offset}; BAR2, the PF's, on the AXI4 slave s_axi_*; DMA on the
-// AXI4 master m_axi_*, the function in AxUSER; MSI-X on irq_*; the functions
-// out of reset and FLR on fn_active; configuration registers past the hard
-// IP's on cfg_ext_*; each function's MSI-X Table Size on
-// cfg_msix_table_size, 0 for the configured one; and busy, the core's clock
-// request.
+// pcie_sim's in Rust), for parameters BAR0_W, BAR2_W and DATA_W; each
+// function's bit or field n is function n's, the PF then its VFs.
+//
+// BAR0 is on the AXI4-Lite slave s_axil_*, at {function, offset}. BAR2,
+// the PF's, is on the AXI4 slave s_axi_*, and DMA on the AXI4 master
+// m_axi_*, with the function in AxUSER: INCR bursts DATA_W bits wide, up
+// to 512, with 16-bit IDs, many outstanding, those of one ID answered in
+// order. A burst may start at any DW, its lanes below inactive, and stays
+// within 4 KiB. The shell makes BAR2 bursts in the order PCIe keeps, a
+// read once the writes before it are answered, and answers a DMA write
+// once its requests are sent, so an interrupt raised after its B follows
+// them.
+//
+// MSI-X is on irq_*; the functions out of reset and FLR on fn_active;
+// configuration registers past the hard IP's on cfg_ext_*; each function's
+// MSI-X Table Size on cfg_msix_table_size, 0 for the configured one; and
+// busy is the core's clock request.
     input  logic                 clk,
     input  logic                 rst_n,
 
@@ -31,32 +39,37 @@
 
     input  logic                 s_axi_awvalid,
     output logic                 s_axi_awready,
+    input  logic [15:0]          s_axi_awid,
     input  logic [BAR2_W-1:0]    s_axi_awaddr,
     input  logic [7:0]           s_axi_awlen,
     input  logic [2:0]           s_axi_awsize,
     input  logic [1:0]           s_axi_awburst,
     input  logic                 s_axi_wvalid,
     output logic                 s_axi_wready,
-    input  logic [31:0]          s_axi_wdata,
-    input  logic [3:0]           s_axi_wstrb,
+    input  logic [DATA_W-1:0]    s_axi_wdata,
+    input  logic [DATA_W/8-1:0]  s_axi_wstrb,
     input  logic                 s_axi_wlast,
     output logic                 s_axi_bvalid,
     input  logic                 s_axi_bready,
+    output logic [15:0]          s_axi_bid,
     output logic [1:0]           s_axi_bresp,
     input  logic                 s_axi_arvalid,
     output logic                 s_axi_arready,
+    input  logic [15:0]          s_axi_arid,
     input  logic [BAR2_W-1:0]    s_axi_araddr,
     input  logic [7:0]           s_axi_arlen,
     input  logic [2:0]           s_axi_arsize,
     input  logic [1:0]           s_axi_arburst,
     output logic                 s_axi_rvalid,
     input  logic                 s_axi_rready,
-    output logic [31:0]          s_axi_rdata,
+    output logic [15:0]          s_axi_rid,
+    output logic [DATA_W-1:0]    s_axi_rdata,
     output logic [1:0]           s_axi_rresp,
     output logic                 s_axi_rlast,
 
     output logic                 m_axi_awvalid,
     input  logic                 m_axi_awready,
+    output logic [15:0]          m_axi_awid,
     output logic [63:0]          m_axi_awaddr,
     output logic [7:0]           m_axi_awlen,
     output logic [2:0]           m_axi_awsize,
@@ -64,14 +77,16 @@
     output logic [2:0]           m_axi_awuser,
     output logic                 m_axi_wvalid,
     input  logic                 m_axi_wready,
-    output logic [31:0]          m_axi_wdata,
-    output logic [3:0]           m_axi_wstrb,
+    output logic [DATA_W-1:0]    m_axi_wdata,
+    output logic [DATA_W/8-1:0]  m_axi_wstrb,
     output logic                 m_axi_wlast,
     input  logic                 m_axi_bvalid,
     output logic                 m_axi_bready,
+    input  logic [15:0]          m_axi_bid,
     input  logic [1:0]           m_axi_bresp,
     output logic                 m_axi_arvalid,
     input  logic                 m_axi_arready,
+    output logic [15:0]          m_axi_arid,
     output logic [63:0]          m_axi_araddr,
     output logic [7:0]           m_axi_arlen,
     output logic [2:0]           m_axi_arsize,
@@ -79,7 +94,8 @@
     output logic [2:0]           m_axi_aruser,
     input  logic                 m_axi_rvalid,
     output logic                 m_axi_rready,
-    input  logic [31:0]          m_axi_rdata,
+    input  logic [15:0]          m_axi_rid,
+    input  logic [DATA_W-1:0]    m_axi_rdata,
     input  logic [1:0]           m_axi_rresp,
     input  logic                 m_axi_rlast,
 
@@ -87,7 +103,7 @@
     output logic [2:0]           irq_fn,
     output logic [4:0]           irq_vector,
 
-    input  logic [7:0]         fn_active,
+    input  logic [7:0]           fn_active,
     input  logic                 cfg_ext_read_received,
     input  logic                 cfg_ext_write_received,
     input  logic [9:0]           cfg_ext_register_number,

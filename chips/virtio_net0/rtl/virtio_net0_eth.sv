@@ -5,58 +5,66 @@
 // out, and no frame is accepted while one waits for a receive chain. Frames
 // shorter than an Ethernet header, longer than FRAME_MAX, or too long for
 // their receive chain are dropped.
+//
+// Each buffer is a beat to a word, a bank for each DW lane: a frame goes out
+// a DW at a time from the start of its buffer, and comes in a DW at a time
+// after the place of its header, which the stream fills.
 module virtio_net0_eth
   import virtio_net0_pkg::*;
-(
-    input  logic        clk,
-    input  logic        rst_n,
-    input  logic        dev_reset,
+#(
+    parameter int DATA_W,
+    parameter int RAM_W
+) (
+    input  logic                 clk,
+    input  logic                 rst_n,
+    input  logic                 dev_reset,
 
-    output logic [1:0]  want,
-    input  logic        chain,
-    input  logic [15:0] chain_queue,
-    input  logic [31:0] chain_rlen,
-    input  logic [31:0] chain_wlen,
-    input  logic        op_ready,
-    output logic        op_valid,
-    output logic        op_write,
-    output logic [31:0] op_off,
-    output logic [31:0] op_len,
-    output logic        fin,
-    input  logic        op_done,
-    input  logic        op_err,
-    input  logic        rs_valid,
-    input  logic [31:0] rs_data,
-    output logic        ws_valid,
-    input  logic        ws_ready,
-    output logic [31:0] ws_data,
+    output logic [1:0]           want,
+    input  logic                 chain,
+    input  logic [15:0]          chain_queue,
+    input  logic [31:0]          chain_rlen,
+    input  logic [31:0]          chain_wlen,
+    input  logic                 op_ready,
+    output logic                 op_valid,
+    output logic                 op_write,
+    output logic [31:0]          op_off,
+    output logic [31:0]          op_len,
+    output logic                 fin,
+    input  logic                 op_done,
+    input  logic                 op_err,
+    input  logic                 rs_valid,
+    input  logic [DATA_W-1:0]    rs_data,
+    output logic                 ws_valid,
+    input  logic                 ws_ready,
+    output logic [DATA_W-1:0]    ws_data,
 
-    input  logic        eth_rx_valid,
-    input  logic        eth_rx_last,
-    input  logic [2:0]  eth_rx_bytes,
-    input  logic [31:0] eth_rx_data,
-    output logic        eth_rx_ready,
-    output logic        eth_tx_valid,
-    output logic        eth_tx_last,
-    output logic [2:0]  eth_tx_bytes,
-    output logic [31:0] eth_tx_data,
+    input  logic                 eth_rx_valid,
+    input  logic                 eth_rx_last,
+    input  logic [2:0]           eth_rx_bytes,
+    input  logic [31:0]          eth_rx_data,
+    output logic                 eth_rx_ready,
+    output logic                 eth_tx_valid,
+    output logic                 eth_tx_last,
+    output logic [2:0]           eth_tx_bytes,
+    output logic [31:0]          eth_tx_data,
 
-    output logic             txb_we,
-    output logic             txb_re,
-    output logic [RAM_W-1:0] txb_addr,
-    output logic [31:0]      txb_wdata,
-    input  logic [31:0]      txb_rdata,
-    output logic             rxb_we,
-    output logic             rxb_re,
-    output logic [RAM_W-1:0] rxb_addr,
-    output logic [31:0]      rxb_wdata,
-    input  logic [31:0]      rxb_rdata,
+    output logic                 txb_we,
+    output logic                 txb_re,
+    output logic [RAM_W-1:0]     txb_addr,
+    output logic [DATA_W-1:0]    txb_wdata,
+    input  logic [DATA_W-1:0]    txb_rdata,
+    output logic [DATA_W/32-1:0] rxb_we,
+    output logic                 rxb_re,
+    output logic [RAM_W-1:0]     rxb_addr,
+    output logic [31:0]          rxb_wdata,
+    input  logic [DATA_W-1:0]    rxb_rdata,
 
-    output logic        busy
+    output logic                 busy
 );
 
   localparam int ETH_HLEN = 14;
   localparam int HDR_DWS  = HDR_LEN / 4;
+  localparam int LD       = $clog2(DATA_W / 32);
 
   typedef enum logic [1:0] {N_IDLE, N_TX, N_RX, N_FIN} state_t;
 
@@ -65,12 +73,13 @@ module virtio_net0_eth
 
   logic             tx_full_q, tx_v_q;
   logic [10:0]      tx_len_q;
-  logic [RAM_W-1:0] tx_ptr_q, tx_i_q, tx_sel_q, tx_dws;
+  logic [RAM_W-1:0] tx_ptr_q;
+  logic [DW_W-1:0]  tx_i_q, tx_sel_q, tx_dws;
 
   logic             rx_full_q, rx_long_q;
   logic [10:0]      rx_len_q;
   logic [11:0]      rx_n_q;
-  logic [RAM_W-1:0] rx_ptr_q;
+  logic [DW_W-1:0]  rx_ptr_q;
 
   assign want[RXQ] = rx_full_q;
   assign want[TXQ] = !tx_full_q;
@@ -88,29 +97,28 @@ module virtio_net0_eth
   assign op_len   = state_q == N_RX ? 32'(rx_len_q) + 32'(HDR_LEN) : 32'(tx_len_q);
   assign fin      = state_q == N_FIN;
 
-  // The receive chain's stream, a DW ahead of the virtqueue.
-  logic [RAM_W:0] src_q, sel_q;
-  logic [9:0]     src_left_q;
-  logic           out_v_q, fetch;
+  // The receive chain's stream, a beat ahead of the virtqueue, its header
+  // with num_buffers 1.
+  logic [RAM_W-1:0] src_q;
+  logic [RAM_W:0]   src_left_q;
+  logic             out_v_q, first_q, fetch;
 
   assign fetch    = state_q == N_RX && issued_q && src_left_q != '0 && (!out_v_q || ws_ready);
   assign ws_valid = out_v_q;
-  assign ws_data  = sel_q < (RAM_W+1)'(HDR_DWS) ?
-                    (sel_q == (RAM_W+1)'(HDR_DWS - 1) ? 32'h0001_0000 : '0) :  // num_buffers
-                    rxb_rdata;
+  assign ws_data  = first_q ? {rxb_rdata[DATA_W-1:HDR_LEN*8], 32'h0001_0000, 64'd0} : rxb_rdata;
 
   logic tx_send;
 
-  assign tx_dws       = RAM_W'((tx_len_q + 11'd3) >> 2);
+  assign tx_dws       = DW_W'((tx_len_q + 11'd3) >> 2);
   assign tx_send      = tx_full_q && tx_i_q != tx_dws;
   assign eth_tx_valid = tx_v_q;
   assign eth_tx_last  = tx_sel_q == tx_dws - 1'b1;
   assign eth_tx_bytes = eth_tx_last && tx_len_q[1:0] != '0 ? {1'b0, tx_len_q[1:0]} : 3'd4;
-  assign eth_tx_data  = txb_rdata;
+  assign eth_tx_data  = txb_rdata[32*tx_sel_q[LD-1:0]+:32];
 
   assign txb_we    = state_q == N_TX && rs_valid;
   assign txb_re    = tx_send;
-  assign txb_addr  = tx_full_q ? tx_i_q : tx_ptr_q;
+  assign txb_addr  = tx_full_q ? RAM_W'(tx_i_q >> LD) : tx_ptr_q;
   assign txb_wdata = rs_data;
 
   logic        rx_beat;
@@ -121,9 +129,10 @@ module virtio_net0_eth
   assign rx_n         = rx_n_q + 12'(eth_rx_bytes);
   assign busy         = tx_full_q || rx_beat;
 
-  assign rxb_we    = rx_beat && !rx_long_q && rx_n <= 12'(FRAME_MAX);
+  assign rxb_we    = (DATA_W/32)'(rx_beat && !rx_long_q && rx_n <= 12'(FRAME_MAX)) <<
+                     rx_ptr_q[LD-1:0];
   assign rxb_re    = fetch;
-  assign rxb_addr  = rx_full_q ? RAM_W'(src_q - (RAM_W+1)'(HDR_DWS)) : rx_ptr_q;
+  assign rxb_addr  = rx_full_q ? src_q : RAM_W'(rx_ptr_q >> LD);
   assign rxb_wdata = eth_rx_data;
 
   always_ff @(posedge clk) begin
@@ -136,20 +145,20 @@ module virtio_net0_eth
       rx_full_q <= 1'b0;
       rx_long_q <= 1'b0;
       rx_n_q    <= '0;
-      rx_ptr_q  <= '0;
+      rx_ptr_q  <= DW_W'(HDR_DWS);
     end else begin
       if (op_valid && op_ready) begin
         issued_q   <= 1'b1;
         tx_ptr_q   <= '0;
         src_q      <= '0;
-        src_left_q <= 10'((op_len + 32'd3) >> 2);
+        src_left_q <= (RAM_W+1)'((op_len + 32'(DATA_W / 8 - 1)) >> $clog2(DATA_W / 8));
       end
       if (op_done) issued_q <= 1'b0;
       if (txb_we) tx_ptr_q <= tx_ptr_q + 1'b1;
       if (fetch) begin
-        sel_q      <= src_q;
+        first_q    <= src_q == '0;
         src_q      <= src_q + 1'b1;
-        src_left_q <= src_left_q - 10'd1;
+        src_left_q <= src_left_q - 1'b1;
         out_v_q    <= 1'b1;
       end else if (ws_ready) begin
         out_v_q <= 1'b0;
@@ -163,7 +172,7 @@ module virtio_net0_eth
       if (eth_tx_valid && eth_tx_last) tx_full_q <= 1'b0;
 
       if (rx_beat) begin
-        if (rxb_we) rx_ptr_q <= rx_ptr_q + 1'b1;
+        if (rxb_we != '0) rx_ptr_q <= rx_ptr_q + 1'b1;
         if (rx_n > 12'(FRAME_MAX)) rx_long_q <= 1'b1;
         rx_n_q <= rx_n;
         if (eth_rx_last) begin
@@ -171,7 +180,7 @@ module virtio_net0_eth
           rx_len_q  <= rx_n[10:0];
           rx_long_q <= 1'b0;
           rx_n_q    <= '0;
-          rx_ptr_q  <= '0;
+          rx_ptr_q  <= DW_W'(HDR_DWS);
         end
       end
 

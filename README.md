@@ -48,9 +48,11 @@ Express fabric:
 - **RTL devices**: SystemVerilog chips, run in Verilator and served on a
   PCIe link or over vfio-user, which Linux drives with its own drivers.
   A chip's core has only AXI ports, as an AWS F2 custom logic does: BAR0
-  on AXI4-Lite, BAR2 and DMA on AXI4, and MSI-X. A shell bridges them to
-  the PCIe hard IP's AXI4-Stream interface (AMD PG213): in Rust, which
-  also takes devices written in Rust, or `pcie_axi_bridge` in RTL.
+  on AXI4-Lite, BAR2 and DMA on 512-bit AXI4 with IDs, and MSI-X. A shell
+  bridges them to the PCIe hard IP's AXI4-Stream interface (AMD PG213),
+  with many requests in flight each way, sized by Device Control: in
+  Rust, which also takes devices written in Rust, or `pcie_axi_bridge` in
+  RTL.
 
 | Chip | |
 | --- | --- |
