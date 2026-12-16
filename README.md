@@ -95,7 +95,7 @@ A chip is a directory, in [`chips/`](chips) or a repository of its own:
 | --- | --- |
 | `chip.toml` | What it presents on PCI Express: IDs, BARs, MSI-X, SR-IOV, ATS |
 | `regs.rdl` | Its registers, in SystemRDL |
-| `<link>.rdl` | Those of another link, a `[link.<link>]` of `chip.toml`, to another host |
+| `<link>.rdl` | Those of another link, a `[link.<link>]` of `chip.toml`, to a guest of its own |
 | `rtl/` | Its logic; the top module is named after the chip |
 | `tests/` | Its tests, in Rust, on a simulated root complex |
 
