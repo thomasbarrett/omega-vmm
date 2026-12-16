@@ -86,6 +86,7 @@ guest driver ── root port ── PCIe link ── hard IP   Rust, AMD PG213'
 | `virtio_net0` | virtio-net on a host tap |
 | `virtio_blk0` | virtio-blk on on-chip RAM |
 | `accel0` | SR-IOV accelerator, [out-of-tree driver](drivers/accel) |
+| `dpu0` | DPU: virtio-net functions for the host; on a second link, to the DPU's own OS, the eSwitch manager, [whose driver](drivers/dpu) represents each vport |
 
 ### Designing a chip
 
