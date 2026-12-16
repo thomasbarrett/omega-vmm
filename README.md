@@ -62,8 +62,9 @@ guest driver ── root port ── PCIe link ── hard IP   Rust, AMD PG213'
 ```
 
 - **Cores** have only AXI ports, as an AWS F2 custom logic does: BAR0 on
-  AXI4-Lite, BAR2 and DMA on 512-bit AXI4 with IDs, and MSI-X
-  ([`pcie_axi_ports.svh`](ip/axi/rtl/pcie_axi_ports.svh)).
+  AXI4-Lite, BAR2 and DMA on 512-bit AXI4 with IDs, and MSI-X. A core
+  declares the groups of [`pcie_core.svh`](ip/axi/rtl/pcie_core.svh) it
+  uses; the shell ties off the rest.
 - **The shell** bridges them to the hard IP with many requests in flight
   each way, sized by Device Control. The one in Rust is the default;
   `pcie_axi_bridge`, in RTL, passes the same tests and synthesizes. A
@@ -86,9 +87,30 @@ guest driver ── root port ── PCIe link ── hard IP   Rust, AMD PG213'
 | `virtio_blk0` | virtio-blk on on-chip RAM |
 | `accel0` | SR-IOV accelerator, [out-of-tree driver](drivers/accel) |
 
-A chip's registers are SystemRDL, from which `make regs` generates its RTL,
-Rust and C. `make synth CHIP=nvme0` synthesizes a chip to gates, and
-`make check CHIP=nvme0` runs everything for one.
+### Designing a chip
+
+A chip is a directory, in [`chips/`](chips) or a repository of its own:
+
+| | |
+| --- | --- |
+| `chip.toml` | What it presents on PCI Express: IDs, BARs, MSI-X, SR-IOV, ATS |
+| `regs.rdl` | Its registers, in SystemRDL |
+| `rtl/` | Its logic; the top module is named after the chip |
+| `tests/` | Its tests, in Rust, on a simulated root complex |
+
+Its register block and Rust constants are generated, and its RTL
+Verilated, as it builds; `chip.toml` and the ports its RTL declares are
+checked against each other. `cargo chip new` writes the rest: a
+`Cargo.toml` and a line each of `build.rs` and `src/`.
+
+```sh
+cargo chip new chips/mynic    # or ../mynic, out of this checkout
+cargo test -p mynic           # its tests, and those every chip passes
+cargo chip run mynic          # boot a guest with it on root port rp0
+cargo chip e2e nvme0          # boot a guest and run chip.toml's check
+cargo chip synth mynic        # gates; also lint (Verilator -Wall) and docs
+cargo chip check mynic        # lint, synth, clippy, tests and e2e
+```
 
 ## Build
 
@@ -108,12 +130,12 @@ omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio
 Ubuntu's cloud image, its root file system on a disk:
 `make ubuntu` fetches it and runs [`examples/ubuntu.sh`](examples/ubuntu.sh).
 
-A chip on a PCIe link. `examples/boot.sh nvme0` puts nvme0 behind root port
+A chip on a PCIe link. `cargo chip run nvme0` puts nvme0 behind root port
 rp0, and runs:
 
 ```sh
-omega-nvme0 --pcie-link unix:/tmp/nvme0.sock &
-omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio \
+nvme0 --pcie-link unix:/tmp/nvme0.sock &
+omega-vmm --kernel build/vmlinuz --initramfs build/guest.cpio --iommu intel \
     --root-port id=rp0,iommu=on --pcie-link addr=unix:/tmp/nvme0.sock,bus=rp0
 ```
 
@@ -124,7 +146,7 @@ from JSON.
 
 ```sh
 make test                  # RTL, both shells, conformance and VMM; no VM
-make e2e CHIP=nvme0        # boot Linux, test a chip through its driver
+cargo chip e2e nvme0       # boot Linux, test a chip through its driver
 make vmm-e2e               # SR-IOV, hot-plug, AER, P2P, topology, the VMM's devices
 make ubuntu-e2e            # Ubuntu's cloud image, checked by cloud-init
 sudo tools/vfio-bind.sh 0000:01:00.0
@@ -137,10 +159,11 @@ make vfio-e2e DEVICE=0000:01:00.0  # a host GPU through NVIDIA's driver
 | --- | --- |
 | [`vmm/`](vmm) | `omega-vmm` and `omega-remote` |
 | [`crates/`](crates) | PCI, virtio and NVMe specs; the PCIe link; interrupts; VFIO |
-| [`chips/`](chips) | RTL devices: registers, SystemVerilog, tests |
+| [`chips/`](chips) | The chips: manifest, registers, SystemVerilog, tests |
 | [`ip/`](ip) | Shared by chips: AXI blocks and the core's ports, the RTL shell, virtio transport, RAM |
-| [`sim/`](sim) | The hard IP, Rust shell and root complex a chip is tested in; Verilator bindings |
+| [`sim/`](sim) | The hard IP, Rust shell and root complex a chip is tested in; Verilator bindings; a chip's build |
 | [`servers/`](servers) | a chip, served on a PCIe link or over vfio-user |
 | [`e2e/`](e2e) | the guest's tests and their runner |
+| [`tools/`](tools) | `cargo chip`, and the scripts the Makefile runs |
 
 [MIT](LICENSE). [Contributing](CONTRIBUTING.md).

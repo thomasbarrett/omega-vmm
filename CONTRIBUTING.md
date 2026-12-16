@@ -2,16 +2,12 @@
 
 1. For a new chip, IP block or VMM feature, open an issue first.
 2. Keep one change to a pull request.
-3. Run `make check CHIP=<chip>` for each chip it touches, and
+3. Run `cargo chip check <chip>` for each chip it touches, and
    `make vmm-e2e` if it touches `vmm/`.
 4. Answer review by amending and force-pushing, so every commit passes.
 
-To change registers, edit `<chip>.rdl`, run `make regs`, and commit the
-generated files with it.
-
-To add a chip, copy one in `chips/`, rename it, give it a Device ID in its
-`.rdl` (and in the ID table of any driver it uses), and run
-`make CHIP=<chip> regs check`.
+To add a chip, run `cargo chip new chips/<chip>` and give it a Device ID in
+its `chip.toml` (and in the ID table of any driver it uses).
 
 ## Commits
 

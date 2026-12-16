@@ -6,9 +6,10 @@ each component's header comment.
 
 - `make test` runs the RTL and simulator tests in seconds, no VM (`cargo test`
   once `make fetch-cad venv` has set up the pinned Verilator and FuseSoC).
-  `make e2e` boots a guest and needs `/dev/kvm`. `make check` runs
-  everything for one chip (`CHIP=`, default accel0).
-- `gen/` directories and `src/regs.rs` are generated from `<chip>.rdl`:
-  edit the RDL, run `make regs`, commit both.
-- A register change spans the RDL, the chip's RTL, its `tests/`, its guest
-  check in `e2e/guest/src/` and any driver in `drivers/` that it uses.
+  `cargo chip e2e <chip>` boots a guest and needs `/dev/kvm`.
+  `cargo chip check <chip>` runs everything for one chip.
+- A chip's register block, `regs` module and port wiring are generated as
+  it builds, from `chip.toml`, `regs.rdl` and its top module's ports;
+  nothing generated is committed.
+- A register change spans `regs.rdl`, the chip's RTL, its `tests/`, its
+  guest check in `e2e/guest/src/` and any driver in `drivers/` that it uses.

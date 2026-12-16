@@ -1,0 +1,35 @@
+addrmap accel0_regs {
+    default regwidth = 32;
+    default accesswidth = 32;
+
+    reg {
+        desc = "Identifies the device: ASCII \"PCIE\".";
+        field { sw = r; hw = na; } value[31:0] = 0x50434945;
+    } MAGIC @ 0x00;
+
+    reg {
+        field { sw = r; hw = na; } minor[15:0] = 0;
+        field { sw = r; hw = na; } major[31:16] = 1;
+    } VERSION @ 0x04;
+
+    reg {
+        field { sw = rw; hw = na; } value[31:0] = 0;
+    } SCRATCH @ 0x08;
+
+    reg {
+        desc = "Free-running clock counter. In simulation the clock only runs while a transaction is in flight.";
+        field { sw = r; hw = w; } value[31:0];
+    } CYCLES @ 0x0c;
+
+    reg {
+        field { sw = rw; hw = r; } value[31:0] = 0;
+    } OP_A @ 0x10;
+
+    reg {
+        field { sw = rw; hw = r; } value[31:0] = 0;
+    } OP_B @ 0x14;
+
+    reg {
+        field { sw = r; hw = w; } value[31:0];
+    } SUM @ 0x18;
+};
